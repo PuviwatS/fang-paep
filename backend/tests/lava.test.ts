@@ -30,6 +30,37 @@ it.skipIf(!hasTestDatabase())("runs a private invite match with eight seats and 
     expect(joins.filter((join) => join.status === 200)).toHaveLength(7);
     expect(joins.filter((join) => join.status === 409)).toHaveLength(1);
     const friend = joins.find((join) => join.status === 200)!.body;
+    const kicked = joins.filter((join) => join.status === 200)[1]!.body;
+    await client
+      .post(`${room}/settings`)
+      .set("X-Room-Token", friend.token)
+      .send({ totalRounds: 6 })
+      .expect(403);
+    await client.post(`${room}/settings`).set("X-Room-Token", host.token).send({ maxPlayers: 2 }).expect(409);
+    expect(
+      (
+        await client
+          .post(`${room}/settings`)
+          .set("X-Room-Token", host.token)
+          .send({ totalRounds: 6, maxPlayers: 8 })
+          .expect(200)
+      ).body,
+    ).toMatchObject({ configuredTotalRounds: 6, maxPlayers: 8 });
+    await client
+      .post(`${room}/kick`)
+      .set("X-Room-Token", friend.token)
+      .send({ playerId: kicked.room.you })
+      .expect(403);
+    expect(
+      (
+        await client
+          .post(`${room}/kick`)
+          .set("X-Room-Token", host.token)
+          .send({ playerId: kicked.room.you })
+          .expect(200)
+      ).body.players,
+    ).toHaveLength(7);
+    await client.get(room).set("X-Room-Token", kicked.token).expect(403);
     await client
       .post(`${room}/difficulty`)
       .set("X-Room-Token", friend.token)
@@ -54,7 +85,8 @@ it.skipIf(!hasTestDatabase())("runs a private invite match with eight seats and 
       .set("X-Room-Token", host.token)
       .send({ difficulty: "easy" })
       .expect(409);
-    expect(started.players).toHaveLength(8);
+    expect(started.players).toHaveLength(7);
+    expect(started).toMatchObject({ configuredTotalRounds: 6, maxPlayers: 8 });
     expect(started.choices).toHaveLength(4);
     expect(started.solution).toBeNull();
     expect(JSON.stringify(started)).not.toContain(friend.token);
@@ -86,6 +118,27 @@ it.skipIf(!hasTestDatabase())("runs a private invite match with eight seats and 
       solution: stored.state.songs[0].title,
     });
     expect(finished.players.filter((player: { alive: boolean }) => player.alive)).toHaveLength(1);
+    await client.post(`${room}/leave`).set("X-Room-Token", friend.token).expect(200);
+    await client.get(room).set("X-Room-Token", friend.token).expect(403);
+    const { body: restarted } = await client
+      .post(`${room}/restart`)
+      .set("X-Room-Token", host.token)
+      .send({})
+      .expect(200);
+    expect(restarted).toMatchObject({ phase: "lobby", round: 0, winner: null, configuredTotalRounds: 6 });
+    expect(restarted.players).toHaveLength(6);
+    expect(
+      restarted.players.every(
+        (player: { score: number; alive: boolean }) => player.score === 0 && player.alive,
+      ),
+    ).toBe(true);
+    expect(restarted.matchId).toEqual(expect.any(String));
+    const starts = await Promise.all([
+      client.post(`${room}/start`).set("X-Room-Token", host.token),
+      client.post(`${room}/start`).set("X-Room-Token", host.token),
+    ]);
+    expect(starts.filter((start) => start.status === 200)).toHaveLength(1);
+    expect(starts.filter((start) => start.status === 409)).toHaveLength(1);
   } finally {
     await db.end();
     await pool.end();

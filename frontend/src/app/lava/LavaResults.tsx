@@ -135,11 +135,17 @@ export function LavaResults({
   room,
   remaining,
   onLeave,
+  canRestart,
+  onRestart,
+  error,
   busy,
 }: {
   room: ResultRoom;
   remaining: number;
   onLeave: () => void;
+  canRestart: boolean;
+  onRestart: () => void;
+  error?: string;
   busy: boolean;
 }) {
   const modalRef = useRef<HTMLDialogElement>(null);
@@ -174,9 +180,28 @@ export function LavaResults({
               <RoundRanking results={results} you={room.you} />
             </section>
           )}
-          <button className={styles.leaveButton} type="button" disabled={busy} onClick={onLeave}>
-            กลับไปหน้าห้อง
-          </button>
+          {error && (
+            <p className={styles.actionError} role="alert">
+              {error}
+            </p>
+          )}
+          {canRestart ? (
+            <div className={styles.finalActions}>
+              <button className={styles.restartButton} type="button" disabled={busy} onClick={onRestart}>
+                เล่นอีกครั้ง
+              </button>
+              <button className={styles.leaveButton} type="button" disabled={busy} onClick={onLeave}>
+                ออกจากห้อง
+              </button>
+            </div>
+          ) : (
+            <div className={styles.guestFinishActions}>
+              <p>รอเจ้าของห้องกดเล่นอีกครั้ง หรือออกจากห้องได้เลย</p>
+              <button className={styles.leaveButton} type="button" disabled={busy} onClick={onLeave}>
+                ออกจากห้อง
+              </button>
+            </div>
+          )}
         </>
       ) : (
         <>

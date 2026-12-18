@@ -34,6 +34,9 @@ type Room = {
   lava: number;
   nextLava: number;
   roundPoints: number;
+  matchId: string | null;
+  maxPlayers: number;
+  configuredTotalRounds: 4 | 6 | 8;
   players: { id: string; name: string; alive: boolean; score: number; avatarUrl?: string | null }[];
   roundResults?: {
     id: string;
@@ -118,6 +121,7 @@ export function LavaRoom() {
   const [busy, setBusy] = useState(false);
   const [ready, setReady] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [kickTarget, setKickTarget] = useState<{ id: string; name: string } | null>(null);
   const requestVersion = useRef(0);
   const submitting = useRef(false);
   const clockOffset = useRef(0);
@@ -157,14 +161,14 @@ export function LavaRoom() {
           setClock(received + clockOffset.current);
           setRoom(next);
           setConnectionError("");
-          if (next.phase === "finished") return;
+          if (next.phase === "finished") delay = 2500;
         }
         if (next.phase === "round" || next.phase === "reveal") delay = 800;
       } catch (failure) {
         if (controller.signal.aborted) return;
         if (failure instanceof RoomError && [403, 404].includes(failure.status)) {
           clearRoom();
-          setError(failure.message);
+          setError(failure.status === 403 ? "คุณถูกนำออกจากห้องโดยเจ้าของห้อง" : failure.message);
           return;
         }
         setConnectionError("กำลังเชื่อมต่อห้องอีกครั้ง…");
@@ -193,14 +197,11 @@ export function LavaRoom() {
     setError("");
     setConnectionError("");
     setCopied(false);
+    setKickTarget(null);
   }
 
   async function leave() {
     if (!membership || busy) return;
-    if (room?.phase !== "lobby") {
-      clearRoom();
-      return;
-    }
     setBusy(true);
     try {
       await request(`/rooms/${membership.code}/leave`, {}, membership.token);
@@ -238,7 +239,7 @@ export function LavaRoom() {
     }
   }
 
-  async function send(action: "start" | "answer" | "difficulty", body: object = {}) {
+  async function send(action: "start" | "answer" | "settings" | "kick" | "restart", body: object = {}) {
     if (!membership || submitting.current) return;
     requestVersion.current++;
     submitting.current = true;
@@ -248,6 +249,7 @@ export function LavaRoom() {
       const next = await request<Room>(`/rooms/${membership.code}/${action}`, body, membership.token);
       setRoom(next);
       setClock(next.now);
+      if (action === "kick") setKickTarget(null);
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "ส่งคำตอบไม่สำเร็จ");
     } finally {
@@ -357,12 +359,14 @@ export function LavaRoom() {
             <section className={styles.lobby} aria-label="ห้องรอผู้เล่น">
               <div className={styles.lobbyTop}>
                 <span>ห้องรอผู้เล่น</span>
-                <strong>{room.players.length}/8 คน</strong>
+                <strong>
+                  {room.players.length}/{room.maxPlayers ?? 8} คน
+                </strong>
               </div>
               <div className={styles.circle}>
-                {Array.from({ length: 8 }, (_, seat) => {
+                {Array.from({ length: room.maxPlayers ?? 8 }, (_, seat) => {
                   const player = room.players[seat];
-                  const angle = ((seat * 45 - 90) * Math.PI) / 180;
+                  const angle = ((seat * (360 / (room.maxPlayers ?? 8)) - 90) * Math.PI) / 180;
                   return (
                     <div
                       key={player?.id ?? `empty-${seat}`}
@@ -409,15 +413,99 @@ export function LavaRoom() {
               </div>
               <div className={styles.lobbyBottom}>
                 {room.host === room.you ? (
-                  <DifficultyPicker
-                    value={room.difficulty}
-                    disabled={busy}
-                    onChange={(value) => void send("difficulty", { difficulty: value })}
-                  />
+                  <section className={styles.hostControls} aria-label="ตั้งค่าห้อง">
+                    <h2>ตั้งค่าห้อง</h2>
+                    <DifficultyPicker
+                      value={room.difficulty}
+                      disabled={busy}
+                      onChange={(value) => void send("settings", { difficulty: value })}
+                    />
+                    <label>
+                      จำนวนเพลง
+                      <select
+                        value={room.configuredTotalRounds ?? 8}
+                        disabled={busy}
+                        onChange={(event) =>
+                          void send("settings", { totalRounds: Number(event.target.value) })
+                        }
+                      >
+                        {[4, 6, 8].map((value) => (
+                          <option key={value} value={value}>
+                            {value} เพลง
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label>
+                      จำนวนผู้เล่นสูงสุด
+                      <select
+                        value={room.maxPlayers ?? 8}
+                        disabled={busy}
+                        onChange={(event) =>
+                          void send("settings", { maxPlayers: Number(event.target.value) })
+                        }
+                      >
+                        {Array.from({ length: 7 }, (_, index) => index + 2).map((value) => (
+                          <option key={value} value={value} disabled={value < room.players.length}>
+                            {value} คน
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    {room.players.length > 1 && (
+                      <div className={styles.memberManagement}>
+                        <span>จัดการสมาชิก</span>
+                        <ul className={styles.memberList}>
+                          {room.players
+                            .filter((player) => player.id !== room.you)
+                            .map((player) => (
+                              <li key={player.id}>
+                                <Avatar id={player.id} name={player.name} avatarUrl={player.avatarUrl} />
+                                <strong>{player.name}</strong>
+                                <button
+                                  type="button"
+                                  className={styles.kickButton}
+                                  disabled={busy}
+                                  onClick={() => setKickTarget({ id: player.id, name: player.name })}
+                                >
+                                  นำออก
+                                </button>
+                              </li>
+                            ))}
+                        </ul>
+                      </div>
+                    )}
+                  </section>
                 ) : (
-                  <p className={styles.difficultyStatus}>
-                    ระดับ {difficultyOptions[room.difficulty ?? "normal"].label}
-                  </p>
+                  <div className={styles.guestSettings}>
+                    <p className={styles.difficultyStatus}>
+                      ระดับ {difficultyOptions[room.difficulty ?? "normal"].label}
+                    </p>
+                    <p>
+                      {room.configuredTotalRounds ?? 8} เพลง · สูงสุด {room.maxPlayers ?? 8} คน
+                    </p>
+                  </div>
+                )}
+                {kickTarget && (
+                  <div className={styles.kickConfirm} role="group" aria-label="ยืนยันการนำผู้เล่นออก">
+                    <span>นำ {kickTarget.name} ออกจากห้อง?</span>
+                    <button
+                      type="button"
+                      className={ui.ghostButton}
+                      disabled={busy}
+                      onClick={() => setKickTarget(null)}
+                    >
+                      ยกเลิก
+                    </button>
+                    <button
+                      type="button"
+                      className={styles.confirmKick}
+                      disabled={busy}
+                      onClick={() => void send("kick", { playerId: kickTarget.id })}
+                    >
+                      นำออก
+                    </button>
+                  </div>
                 )}
                 {room.host === room.you ? (
                   <button
@@ -440,7 +528,8 @@ export function LavaRoom() {
               <div className={styles.roomLine}>
                 <h2>{room.artist}</h2>
                 <span>
-                  {difficultyOptions[room.difficulty ?? "normal"].label} · {room.players.length}/8 คน
+                  {difficultyOptions[room.difficulty ?? "normal"].label} · {room.players.length}/
+                  {room.maxPlayers ?? 8} คน
                 </span>
               </div>
               {
@@ -510,7 +599,10 @@ export function LavaRoom() {
               room={{ ...room, phase: room.phase }}
               remaining={remaining}
               busy={busy}
+              error={error}
               onLeave={() => void leave()}
+              canRestart={room.host === room.you}
+              onRestart={() => void send("restart")}
             />
           )}
           {room.phase === "round" && (
@@ -559,7 +651,14 @@ export function LavaRoom() {
                       className={ui.ghostButton}
                       aria-pressed={room.picked === choice.id}
                       disabled={busy || !active || !you?.alive || room.picked !== null}
-                      onClick={() => void send("answer", { round: room.round, songId: choice.id })}
+                      onClick={() => {
+                        const answer = {
+                          round: room.round,
+                          songId: choice.id,
+                          ...(room.matchId ? { matchId: room.matchId } : {}),
+                        };
+                        void send("answer", answer);
+                      }}
                     >
                       {choice.title}
                     </button>

@@ -1,4 +1,4 @@
-import { randomInt } from "node:crypto";
+import { randomInt, randomUUID } from "node:crypto";
 
 export type Song = { id: number; title: string; preview: string };
 export type Player = {
@@ -13,6 +13,7 @@ export type Player = {
   solved: boolean;
   picked?: number;
   answerMs?: number;
+  left?: boolean;
 };
 
 export type RoundResult = {
@@ -65,6 +66,9 @@ export type Room = {
   choices?: number[];
   roundPlayerIds?: string[];
   roundResults?: RoundResult[];
+  totalRounds?: 4 | 6 | 8;
+  maxPlayers?: number;
+  matchId?: string;
 };
 
 export function shuffle<T>(items: readonly T[]): T[] {
@@ -90,6 +94,29 @@ export function startRound(room: Room, now: number) {
   for (const player of room.players) {
     player.solved = false;
     player.roundPoints = 0;
+    delete player.picked;
+    delete player.answerMs;
+  }
+}
+
+export function resetRoom(room: Room, songs: Song[]) {
+  room.phase = "lobby";
+  room.songs = songs;
+  room.round = 0;
+  room.startsAt = 0;
+  room.deadline = 0;
+  room.winner = null;
+  room.matchId = randomUUID();
+  delete room.choices;
+  delete room.roundPlayerIds;
+  delete room.roundResults;
+  for (const player of room.players) {
+    player.alive = true;
+    player.time = 0;
+    player.score = 0;
+    player.roundPoints = 0;
+    player.solved = false;
+    delete player.left;
     delete player.picked;
     delete player.answerMs;
   }
@@ -140,7 +167,10 @@ export function advance(room: Room, now: number): boolean {
   if (room.phase !== "round") return false;
   const participants =
     room.roundPlayerIds ?? room.players.filter((player) => player.alive).map((player) => player.id);
-  const allAnswered = participants.every((id) =>
+  const activeParticipants = participants.filter((id) =>
+    room.players.some((player) => player.id === id && !player.left),
+  );
+  const allAnswered = activeParticipants.every((id) =>
     room.players.some((player) => player.id === id && player.picked !== undefined),
   );
   if (now < room.deadline && !allAnswered) return false;
@@ -177,19 +207,24 @@ export function view(room: Room, player: Player, now: number) {
   const target = room.songs[room.round];
   const completedRounds = room.phase === "lobby" ? 0 : live ? room.round : room.round + 1;
   const difficulty = room.difficulty ?? "normal";
+  const configuredTotalRounds = room.totalRounds ?? 8;
+  const maxPlayers = room.maxPlayers ?? 8;
   return {
     artist: room.artist,
     difficulty,
     clipSeconds: difficulties[difficulty].duration / 1000,
     phase: room.phase,
     round: room.round,
-    totalRounds: room.songs.length,
+    totalRounds: room.songs.length || configuredTotalRounds,
+    configuredTotalRounds,
+    maxPlayers,
+    matchId: room.matchId ?? null,
     startsAt: room.startsAt,
     deadline: room.deadline,
     now,
     winner: room.winner,
     you: player.id,
-    host: room.players[0].id,
+    host: room.players.find((item) => !item.left)?.id ?? null,
     picked: player.picked ?? null,
     solved: player.solved,
     lava: lavaHeight(room, completedRounds),

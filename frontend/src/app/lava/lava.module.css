@@ -247,6 +247,135 @@
 .lobbyBottom .difficultyChoices button {
   min-width: 0;
 }
+
+.hostControls {
+  display: grid;
+  width: min(100%, 370px);
+  gap: 10px;
+  padding: 14px;
+  text-align: left;
+  border: 1px solid #5e4c5c;
+  border-radius: 14px;
+  background: rgb(24 19 31 / 55%);
+}
+
+.hostControls h2 {
+  margin: 0;
+  font-size: 0.94rem;
+}
+
+.hostControls label {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 10px;
+  color: var(--color-muted);
+  font-size: 0.84rem;
+}
+
+.hostControls select {
+  min-width: 94px;
+  padding: 7px 9px;
+  color: var(--color-text);
+  border: 1px solid var(--color-line);
+  border-radius: 8px;
+  background: var(--color-ink);
+  font: inherit;
+}
+
+.guestSettings {
+  display: grid;
+  gap: 3px;
+}
+
+.guestSettings p {
+  margin: 0;
+  color: var(--color-muted);
+  font-size: 0.86rem;
+}
+
+.kickButton {
+  padding: 5px 9px;
+  color: #ffb5a6;
+  border: 1px solid #9c5757;
+  border-radius: 999px;
+  background: rgb(112 41 45 / 45%);
+  font: inherit;
+  font-size: 0.72rem;
+  cursor: pointer;
+}
+
+.memberManagement {
+  display: grid;
+  gap: 6px;
+  padding-top: 3px;
+  color: var(--color-muted);
+  font-size: 0.84rem;
+}
+
+.memberList {
+  display: grid;
+  gap: 5px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.memberList li {
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 6px;
+  border-radius: 9px;
+  background: rgb(13 11 19 / 42%);
+}
+
+.memberList .avatar {
+  width: 29px;
+  font-size: 16px;
+}
+
+.memberList strong {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--color-text);
+  font-size: 0.82rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kickConfirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  width: min(100%, 370px);
+  padding: 10px;
+  color: #ffe1d8;
+  border: 1px solid #aa5d5c;
+  border-radius: 11px;
+  background: #48242b;
+  font-size: 0.86rem;
+}
+
+.kickConfirm .ghostButton {
+  min-width: 0;
+  padding: 6px 10px;
+}
+
+.confirmKick {
+  min-width: 0 !important;
+  padding: 6px 10px;
+  color: #fff1ed;
+  border: 1px solid #cf695f;
+  border-radius: 999px;
+  background: #9a3e39;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
 .profilePreview {
   display: flex;
   align-items: center;

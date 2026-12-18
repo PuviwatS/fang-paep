@@ -410,6 +410,58 @@
   cursor: pointer;
 }
 
+.finalActions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 9px;
+  margin-top: 22px;
+}
+
+.finalActions .leaveButton {
+  width: 100%;
+  margin: 0;
+  color: #eadbe6;
+  border: 1px solid #705d70;
+  background: transparent;
+}
+
+.restartButton {
+  min-height: 44px;
+  color: #352119;
+  border: 0;
+  border-radius: 999px;
+  background: linear-gradient(105deg, #ffdf8e, #ffa960);
+  font: inherit;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.restartButton:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.guestFinishActions {
+  margin-top: 22px;
+  text-align: center;
+}
+
+.guestFinishActions p {
+  margin: 0 0 12px;
+  color: #c7b4c0;
+  font-size: 0.88rem;
+}
+
+.actionError {
+  margin: 16px 0 0;
+  padding: 9px 10px;
+  color: #ffd6d1;
+  border: 1px solid #bd6460;
+  border-radius: 10px;
+  background: rgb(133 43 47 / 42%);
+  font-size: 0.86rem;
+}
+
 .leaveButton:disabled {
   opacity: 0.55;
   cursor: default;
