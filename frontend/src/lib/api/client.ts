@@ -12,6 +12,7 @@ const protectedPaths = new Set([
   "/api/import-local",
   "/api/stats",
   "/api/subscription/checkout",
+  "/api/subscription/portal",
   "/api/subscription/cancel",
   "/api/subscription/resume",
 ]);
@@ -65,7 +66,12 @@ async function refreshSession(): Promise<boolean> {
 }
 
 function requiresAuthentication(path: string): boolean {
-  return protectedPaths.has(path.split("?", 1)[0]);
+  const route = path.split("?", 1)[0];
+  return (
+    protectedPaths.has(route) ||
+    route === "/api/lava/rooms" ||
+    /^\/api\/lava\/rooms\/[A-F0-9]{8}\/join$/.test(route)
+  );
 }
 
 async function responseError(response: Response): Promise<ApiRequestError> {

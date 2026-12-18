@@ -2,6 +2,7 @@ import path from "node:path";
 import request from "supertest";
 import { Pool } from "pg";
 import type { Express } from "express";
+import sharp from "sharp";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { migrate } from "../scripts/migrate";
 import { seed } from "../scripts/seed";
@@ -70,6 +71,44 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("HTTP feature parity", () => {
     await request(app).get("/api/puzzle?category=unknown").expect(400);
   });
 
+  it("updates only the authenticated player's profile and serves normalized avatar images", async () => {
+    const player = await register("avatar@example.test");
+    const other = await register("avatar-other@example.test");
+    const jpeg = await sharp({ create: { width: 48, height: 96, channels: 3, background: "#cd7852" } })
+      .jpeg()
+      .toBuffer();
+    const avatar = `data:image/jpeg;base64,${jpeg.toString("base64")}`;
+    await request(app).patch("/api/account").send({ displayName: "Blocked", avatar }).expect(401);
+    await player
+      .patch("/api/account")
+      .send({ displayName: "Invalid", avatar: "https://example.test/avatar.svg" })
+      .expect(400);
+    const updated = await player.patch("/api/account").send({ displayName: "Music Fan", avatar }).expect(200);
+    expect(updated.body.profile.displayName).toBe("Music Fan");
+    expect(updated.body.profile.avatarUrl).toMatch(/^\/api\/avatars\/[a-f0-9-]+\?v=\d+$/);
+    const path = updated.body.profile.avatarUrl;
+    await pool.query(
+      "INSERT INTO song_previews(song_id,preview_url) SELECT id,'https://example.test/' || id FROM songs ORDER BY id LIMIT 4 ON CONFLICT DO NOTHING",
+    );
+    const lobby = await player
+      .post("/api/lava/rooms")
+      .send({ name: "Ignored guest name", difficulty: "easy" })
+      .expect(201);
+    expect(lobby.body.room.players[0]).toMatchObject({ name: "Music Fan", avatarUrl: path.split("?")[0] });
+    const image = await request(app)
+      .get(path)
+      .expect("Content-Type", /image\/jpeg/)
+      .expect(200);
+    expect(await sharp(image.body).metadata()).toMatchObject({ format: "jpeg", width: 128, height: 128 });
+    expect((await player.get("/api/account").expect(200)).body.profile.avatarUrl).toBe(path);
+    expect((await other.get("/api/account").expect(200)).body.profile.avatarUrl).toBeNull();
+    const renamed = await player.patch("/api/account").send({ displayName: "Renamed" }).expect(200);
+    expect(renamed.body.profile.avatarUrl).toBe(path);
+    await player.patch("/api/account").send({ displayName: "Renamed", avatar: null }).expect(200);
+    await request(app).get(path).expect(404);
+    expect((await player.get("/api/account").expect(200)).body.profile.avatarUrl).toBeNull();
+  });
+
   it("preserves imports, saved rounds, stats, ownership, Plus controls and logout across HTTP routes", async () => {
     const alice = await register("alice@example.test");
     const bob = await register("bob@example.test");
@@ -120,7 +159,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("HTTP feature parity", () => {
       .post("/api/subscription/checkout")
       .send({ planId: plans.body[0].id })
       .expect(200);
-    expect(checkout.body.isPlus).toBe(true);
+    expect(checkout.body.account.isPlus).toBe(true);
     await alice.get(`/api/puzzle?category=all&day=${today - 1}`).expect(200);
     const canceled = await alice.post("/api/subscription/cancel").send({}).expect(200);
     expect(canceled.body.isPlus).toBe(true);

@@ -53,9 +53,14 @@ export async function migrate(pool: Pool, directory: string): Promise<void> {
       if (!current) throw new Error(`Applied migration missing: ${prior.filename}`);
       // Older Windows deployments recorded CRLF checksums before normalization.
       const legacyChecksum = createHash("sha256").update(current.sql.replace(/\n/g, "\r\n")).digest("hex");
+      // The first Railway upload used mixed LF/CRLF; its recovered SQL matches this canonical hash exactly.
+      const originalRailwayChecksum =
+        current.name === "game_functions_2.sql" &&
+        current.checksum === "ed1fc35aa0ee08dfdeeb35477317b6e580ce97e47c9c4f88f8ff578bcbc0c54e" &&
+        prior.checksum === "c8f328eb4b3849763daca36db59323b21315b453f454c15fdfee897d1b4f23dc";
       if (
         current.sequence !== prior.sequence ||
-        (current.checksum !== prior.checksum && legacyChecksum !== prior.checksum)
+        (current.checksum !== prior.checksum && legacyChecksum !== prior.checksum && !originalRailwayChecksum)
       )
         throw new Error(`Applied migration changed: ${prior.filename}`);
       if (migrations[index]?.name !== prior.filename)

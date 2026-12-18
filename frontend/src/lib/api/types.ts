@@ -82,7 +82,7 @@ export interface Subscription {
 }
 
 export interface Account {
-  profile: { id: string; displayName: string; createdAt: string } | null;
+  profile: { id: string; displayName: string; createdAt: string; avatarUrl?: string | null } | null;
   subscription: Subscription | null;
   isPlus: boolean;
 }

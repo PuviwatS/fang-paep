@@ -3,7 +3,9 @@ import { z } from "zod";
 import { db } from "../../config/db";
 import { optionalAuth, requireAuth } from "../../middleware/auth";
 import { AppError, asyncHandler } from "../../middleware/error";
-import { gameCall } from "../../services/game";
+import { gameCall, gameTransaction } from "../../services/game";
+import { billingMode, createBillingPortal, createCheckout } from "../../services/billing";
+import { MAX_AVATAR_DATA_URL, normalizeAvatar } from "../../services/avatar";
 
 const router = Router();
 const category = z.enum(["all", "pop", "rock", "luk", "hiphop"]);
@@ -138,8 +140,44 @@ router.patch(
   "/account",
   requireAuth,
   asyncHandler(async (req, res) => {
-    const body = parse(z.object({ displayName: z.string().trim().min(1).max(40) }), req.body);
-    res.json(await call(req.user!, "public.update_display_name", [body.displayName]));
+    const body = parse(
+      z.object({
+        displayName: z.string().trim().min(1).max(40),
+        avatar: z.string().max(MAX_AVATAR_DATA_URL).nullable().optional(),
+      }),
+      req.body,
+    );
+    if (body.avatar === undefined) {
+      res.json(await call(req.user!, "public.update_display_name", [body.displayName]));
+      return;
+    }
+    const avatar = body.avatar === null ? null : await normalizeAvatar(body.avatar);
+    res.json(
+      await gameTransaction(req.user!, async (client) => {
+        await client.query(
+          "UPDATE profiles SET avatar_data=$2, avatar_updated_at=clock_timestamp() WHERE id=$1",
+          [req.user!.id, avatar],
+        );
+        const result = await client.query("SELECT public.update_display_name($1) AS value", [
+          body.displayName,
+        ]);
+        return result.rows[0].value;
+      }).catch(databaseError),
+    );
+  }),
+);
+
+router.get(
+  "/avatars/:id",
+  asyncHandler(async (req, res) => {
+    const id = parse(z.uuid(), req.params.id);
+    const result = await db.query<{ avatar_data: Buffer | null }>(
+      "SELECT avatar_data FROM profiles WHERE id=$1",
+      [id],
+    );
+    const image = result.rows[0]?.avatar_data;
+    if (!image) throw new AppError("avatar_missing", "ไม่พบรูปโปรไฟล์", 404);
+    res.type("jpeg").send(image);
   }),
 );
 router.post(
@@ -147,21 +185,47 @@ router.post(
   requireAuth,
   asyncHandler(async (req, res) => {
     const body = parse(z.object({ planId: z.string().min(1).max(64) }), req.body);
-    res.json(await call(req.user!, "public.mock_checkout", [body.planId]));
+    if (billingMode === "mock") {
+      res.json({ account: await call(req.user!, "public.mock_checkout", [body.planId]) });
+      return;
+    }
+    res.json(await createCheckout(req.user!, body.planId));
   }),
 );
+router.get("/subscription/billing-mode", (_req, res) => res.json({ mode: billingMode }));
+router.post(
+  "/subscription/portal",
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    res.json(await createBillingPortal(req.user!));
+  }),
+);
+function changeLegacySubscription(user: { id: string }, action: "cancel" | "resume") {
+  return gameTransaction(user, async (tx) => {
+    const stripe = await tx.query("SELECT 1 FROM subscriptions WHERE user_id=$1 AND provider='stripe'", [
+      user.id,
+    ]);
+    if (stripe.rowCount) throw new AppError("use_billing_portal", "จัดการสมาชิกผ่าน Stripe", 409);
+    const result = await tx.query(
+      action === "cancel"
+        ? "SELECT public.cancel_subscription() AS value"
+        : "SELECT public.resume_subscription() AS value",
+    );
+    return result.rows[0].value;
+  }).catch(databaseError);
+}
 router.post(
   "/subscription/cancel",
   requireAuth,
   asyncHandler(async (req, res) => {
-    res.json(await call(req.user!, "public.cancel_subscription"));
+    res.json(await changeLegacySubscription(req.user!, "cancel"));
   }),
 );
 router.post(
   "/subscription/resume",
   requireAuth,
   asyncHandler(async (req, res) => {
-    res.json(await call(req.user!, "public.resume_subscription"));
+    res.json(await changeLegacySubscription(req.user!, "resume"));
   }),
 );
 

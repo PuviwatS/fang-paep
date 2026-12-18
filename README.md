@@ -74,7 +74,7 @@ Catalog JSON remains in `frontend/src/data/`. After editing it, run `npm run gen
 
 Daily games use Bangkok dates, with game #1 on October 1, 2026. Practice is unlimited. Daily answers stay on the server until a round finishes. Accounts retain progress, statistics and guest-game imports; imported games do not enter live leaderboards. Plus keeps archive access, ad suppression and subscription controls.
 
-**Checkout is a mock:** it charges no money. The database's `payments_mode = 'mock'` setting enables it. Real payment processing is not part of this migration.
+Plus uses Stripe Checkout and the Stripe customer portal when billing is configured. Local development without Stripe credentials can use mock checkout. Production without Stripe configuration shows billing as unavailable. See [Stripe setup](docs/deployment/stripe.md).
 
 Existing Supabase data is not automatically transferred or deleted. Live cutover requires an authorized export, preserved user IDs/relationships, validated row counts, and a password-hash compatibility or password-reset strategy. Do not reset a production database to install this version.
 

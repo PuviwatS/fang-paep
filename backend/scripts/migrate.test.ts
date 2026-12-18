@@ -22,7 +22,22 @@ describe.skipIf(!hasTestDatabase())("migrate", () => {
     await migrate(pool, migrations);
     await migrate(pool, migrations);
     const rows = await pool.query("SELECT filename FROM private.schema_migrations ORDER BY sequence");
-    expect(rows.rows.map((row) => row.filename)).toEqual(["initial_schema_1.sql", "game_functions_2.sql"]);
+    expect(rows.rows.map((row) => row.filename)).toEqual([
+      "initial_schema_1.sql",
+      "game_functions_2.sql",
+      "stripe_billing_3.sql",
+      "lava_rooms_4.sql",
+      "google_auth_5.sql",
+      "profile_avatar_6.sql",
+    ]);
+  });
+  it("accepts the verified original Railway mixed-line-ending checksum", async () => {
+    await migrate(pool, migrations);
+    await pool.query(
+      "UPDATE private.schema_migrations SET checksum=$1 WHERE filename='game_functions_2.sql'",
+      ["c8f328eb4b3849763daca36db59323b21315b453f454c15fdfee897d1b4f23dc"],
+    );
+    await expect(migrate(pool, migrations)).resolves.toBeUndefined();
   });
   it("rejects an applied migration whose checksum changes", async () => {
     const directory = await mkdtemp(path.join(os.tmpdir(), "fangpap-migrations-"));

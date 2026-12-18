@@ -6,6 +6,7 @@ import { useAuth } from "@/components/providers/AuthProvider";
 import styles from "./SiteHeader.module.css";
 
 const NAV = [
+  { href: "/lava", label: "หนีลาวา" },
   { href: "/leaderboard", label: "อันดับ" },
   { href: "/archive", label: "ย้อนหลัง" },
   { href: "/pricing", label: "พลัส" },

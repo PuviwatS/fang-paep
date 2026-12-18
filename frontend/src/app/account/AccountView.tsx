@@ -2,9 +2,11 @@
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useAuth } from "@/components/providers/AuthProvider";
 import ui from "@/components/ui/Page.module.css";
+import { PlayerAvatar } from "@/components/ui/PlayerAvatar";
+import profileStyles from "./ProfileCard.module.css";
 import { api, ApiRequestError } from "@/lib/api/client";
 import type { Account } from "@/lib/api/types";
 import { CATEGORIES } from "@/lib/constants";
@@ -17,10 +19,23 @@ function errorText(error: unknown): string {
 
 export function AccountView() {
   const router = useRouter();
-  const welcome = useSearchParams().get("welcome");
-  const { user, account, setAccount, signOut } = useAuth();
+  const params = useSearchParams();
+  const welcome = params.get("welcome");
+  const processing = params.get("billing") === "processing";
+  const { user, account, setAccount, signOut, refreshAccount } = useAuth();
+  const stripeActive = account?.isPlus && account.subscription?.provider === "stripe";
   const [signingOut, setSigningOut] = useState(false);
   const [signOutError, setSignOutError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!processing || stripeActive) return;
+    let attempts = 0;
+    const timer = window.setInterval(() => {
+      void refreshAccount();
+      if (++attempts === 10) window.clearInterval(timer);
+    }, 3000);
+    return () => window.clearInterval(timer);
+  }, [processing, stripeActive, refreshAccount]);
 
   async function handleSignOut() {
     setSigningOut(true);
@@ -38,8 +53,13 @@ export function AccountView() {
   return (
     <div className={ui.page}>
       <h1 className={ui.title}>บัญชีของฉัน</h1>
-      {welcome === "plus" && (
+      {((stripeActive && processing) || (welcome === "plus" && account?.isPlus)) && (
         <p className={ui.success}>ยินดีต้อนรับสู่พลัส! โฆษณาถูกปิดแล้ว และเล่นเกมย้อนหลังได้เลย</p>
+      )}
+      {processing && !stripeActive && (
+        <p className={ui.notice} role="status">
+          กำลังรอ Stripe ยืนยันการชำระเงิน หากยังไม่อัปเดต ให้ลองรีเฟรชหน้านี้
+        </p>
       )}
       {welcome === "1" && <p className={ui.success}>ยืนยันอีเมลเรียบร้อย ยินดีต้อนรับ!</p>}
       {!account ? (
@@ -79,16 +99,53 @@ function ProfileCard({
   onSaved: (account: Account) => void;
 }) {
   const [name, setName] = useState(account.profile?.displayName ?? "");
+  const [avatar, setAvatar] = useState<string | null | undefined>(undefined);
+  const [reading, setReading] = useState(false);
+  const fileRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const avatarUrl = avatar === undefined ? account.profile?.avatarUrl : avatar;
+
+  async function selectPhoto(file: File | undefined) {
+    if (!file) return;
+    setMessage(null);
+    setReading(true);
+    try {
+      if (!["image/jpeg", "image/png"].includes(file.type) || file.size > 8 * 1024 * 1024)
+        throw new Error("เลือกรูป JPG หรือ PNG ขนาดไม่เกิน 8 MB");
+      const image = await createImageBitmap(file);
+      try {
+        const canvas = document.createElement("canvas");
+        canvas.width = canvas.height = 128;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) throw new Error("เปิดรูปไม่สำเร็จ");
+        const side = Math.min(image.width, image.height);
+        ctx.fillStyle = "#fff";
+        ctx.fillRect(0, 0, 128, 128);
+        ctx.drawImage(image, (image.width - side) / 2, (image.height - side) / 2, side, side, 0, 0, 128, 128);
+        const dataUrl = canvas.toDataURL("image/jpeg", 0.76);
+        if (dataUrl.length > 28_000) throw new Error("รูปนี้มีรายละเอียดมากเกินไป ลองรูปอื่น");
+        setAvatar(dataUrl);
+      } finally {
+        image.close();
+      }
+    } catch (error) {
+      setMessage({ ok: false, text: error instanceof Error ? error.message : "เปิดรูปไม่สำเร็จ" });
+    } finally {
+      if (fileRef.current) fileRef.current.value = "";
+      setReading(false);
+    }
+  }
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
     setBusy(true);
     setMessage(null);
     try {
-      onSaved(await api.patch<Account>("/api/account", { displayName: name }));
-      setMessage({ ok: true, text: "บันทึกชื่อแล้ว" });
+      onSaved(await api.patch<Account>("/api/account", { displayName: name, avatar }));
+      setAvatar(undefined);
+      setMessage({ ok: true, text: "บันทึกโปรไฟล์แล้ว" });
     } catch (error) {
       setMessage({ ok: false, text: errorText(error) });
     } finally {
@@ -98,10 +155,43 @@ function ProfileCard({
 
   return (
     <form className={`${ui.card} ${ui.form}`} onSubmit={onSubmit}>
-      <h2 className={ui.cardTitle}>โปรไฟล์</h2>
+      <h2 className={ui.cardTitle}>แก้ไขโปรไฟล์</h2>
+      <div className={profileStyles.preview}>
+        <PlayerAvatar
+          name={name}
+          id={account.profile?.id}
+          avatarUrl={avatarUrl}
+          className={profileStyles.portrait}
+        />
+        <div className={profileStyles.controls}>
+          <input
+            ref={fileRef}
+            className={profileStyles.file}
+            id="profile-photo"
+            type="file"
+            accept="image/jpeg,image/png"
+            disabled={busy || reading}
+            onChange={(event) => void selectPhoto(event.target.files?.[0])}
+          />
+          <label className={ui.ghostButton} htmlFor="profile-photo">
+            {reading ? "กำลังโหลดรูป…" : "เลือกรูปโปรไฟล์"}
+          </label>
+          {avatarUrl && (
+            <button
+              className={ui.ghostButton}
+              type="button"
+              disabled={busy || reading}
+              onClick={() => setAvatar(null)}
+            >
+              ลบรูป
+            </button>
+          )}
+          <p className={ui.muted}>JPG หรือ PNG ไม่เกิน 8 MB</p>
+        </div>
+      </div>
       <p className={ui.muted}>อีเมล: {email}</p>
       <label className={ui.field}>
-        ชื่อที่แสดงในอันดับ
+        ชื่อที่แสดงในเกมและอันดับ
         <input
           className={ui.input}
           name="displayName"
@@ -116,9 +206,14 @@ function ProfileCard({
         <button
           type="submit"
           className={ui.button}
-          disabled={busy || name.trim() === account.profile?.displayName}
+          disabled={
+            busy ||
+            reading ||
+            !name.trim() ||
+            (avatar === undefined && name.trim() === account.profile?.displayName)
+          }
         >
-          {busy ? "กำลังบันทึก…" : "บันทึกชื่อ"}
+          {busy ? "กำลังบันทึก…" : "บันทึกโปรไฟล์"}
         </button>
       </div>
     </form>
@@ -140,7 +235,10 @@ function SubscriptionCard({
     setBusy(true);
     setError(null);
     try {
-      onChanged(await api.post<Account>(path));
+      if (path === "/api/subscription/portal") {
+        const { url } = await api.post<{ url: string }>(path);
+        window.location.assign(url);
+      } else onChanged(await api.post<Account>(path));
     } catch (requestError) {
       setError(errorText(requestError));
     } finally {
@@ -176,7 +274,16 @@ function SubscriptionCard({
           </p>
           {subscription.provider === "mock" && <p className={ui.notice}>โหมดทดสอบ: ยังไม่มีการตัดเงินจริง</p>}
           <div className={ui.row}>
-            {subscription.cancelAtPeriodEnd ? (
+            {subscription.provider === "stripe" ? (
+              <button
+                type="button"
+                className={ui.ghostButton}
+                disabled={busy}
+                onClick={() => run("/api/subscription/portal")}
+              >
+                จัดการการชำระเงิน
+              </button>
+            ) : subscription.cancelAtPeriodEnd ? (
               <button
                 type="button"
                 className={ui.button}

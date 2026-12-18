@@ -23,9 +23,33 @@ export function LoginForm() {
   const [displayName, setDisplayName] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(
-    params.get("error") === "link" ? "ลิงก์ยืนยันหมดอายุหรือใช้ไปแล้ว ลองเข้าสู่ระบบอีกครั้ง" : null,
+    params.get("error") === "link"
+      ? "ลิงก์ยืนยันหมดอายุหรือใช้ไปแล้ว ลองเข้าสู่ระบบอีกครั้ง"
+      : params.get("error") === "google_conflict"
+        ? "อีเมลนี้มีบัญชีแล้ว กรุณาเข้าสู่ระบบด้วยวิธีเดิม"
+        : params.get("error") === "google_email"
+          ? "อีเมลนี้ต้องยืนยันผ่านอีเมล กรุณาสมัครหรือเข้าสู่ระบบด้วยอีเมล"
+          : params.get("error") === "google_unavailable"
+            ? "Google Login ยังไม่เปิดให้บริการ"
+            : params.get("error") === "google"
+              ? "เข้าสู่ระบบด้วย Google ไม่สำเร็จ กรุณาลองใหม่"
+              : null,
   );
   const [sentTo, setSentTo] = useState<string | null>(null);
+  const [googleEnabled, setGoogleEnabled] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    api
+      .get<{ enabled: boolean }>("/api/auth/google/status")
+      .then((result) => {
+        if (active) setGoogleEnabled(result.enabled);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   async function resendVerification() {
     if (!sentTo) return;
@@ -104,6 +128,20 @@ export function LoginForm() {
     <div className={ui.page}>
       <h1 className={ui.title}>{mode === "login" ? "เข้าสู่ระบบ" : "สมัครสมาชิก"}</h1>
       <p className={ui.lead}>เก็บสถิติข้ามเครื่อง ติดอันดับรายวัน และสมัครพลัสได้</p>
+
+      <button
+        className={ui.ghostButton}
+        type="button"
+        disabled={busy || !googleEnabled}
+        onClick={() =>
+          window.location.assign(
+            `/api/auth/google?next=${encodeURIComponent(params.get("next") ? next : "/account")}`,
+          )
+        }
+      >
+        เข้าสู่ระบบด้วย Google
+      </button>
+      {!googleEnabled && <p className={ui.muted}>Google Login ยังไม่เปิดให้บริการ</p>}
 
       <div className={ui.tabs} role="tablist">
         {(["login", "register"] as const).map((key) => (

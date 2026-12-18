@@ -13,3 +13,7 @@
 .main {
   min-width: 0;
 }
+
+.shell:has([data-lava-page]) {
+  max-width: 940px;
+}

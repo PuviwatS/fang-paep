@@ -10,6 +10,7 @@ import { db, Queryable, transaction } from "../../config/db";
 import { clearAuthCookies, optionalAuth, requireAuth } from "../../middleware/auth";
 import { AppError, asyncHandler } from "../../middleware/error";
 import { Mailer, resetMail, verificationMail } from "../../services/email";
+import { beginGoogleLogin, finishGoogleLogin, googleEnabled, googleUser } from "../../services/google-auth";
 
 const passwordSchema = z.string().refine((password) => {
   const bytes = Buffer.byteLength(password, "utf8");
@@ -35,7 +36,7 @@ const signinSchema = z.object({
 const tokenSchema = z.object({ token: z.string().min(1).max(512) });
 const resetSchema = tokenSchema.extend({ password: passwordSchema });
 
-type User = { id: string; email: string; password_hash: string; email_verified: boolean };
+type User = { id: string; email: string; password_hash: string | null; email_verified: boolean };
 const hash = (value: string) => crypto.createHash("sha256").update(value).digest("hex");
 const randomToken = () => crypto.randomBytes(32).toString("base64url");
 const userResponse = (user: Pick<User, "id" | "email">) => ({ id: user.id, email: user.email });
@@ -128,6 +129,50 @@ export function createAuthRouter(mailer: Mailer): Router {
   });
   router.use((req, res, next) => (req.method === "GET" ? next() : authLimiter(req, res, next)));
 
+  const googleCookie = {
+    httpOnly: true,
+    sameSite: "lax" as const,
+    secure: config.production,
+    path: "/api/auth/google",
+  };
+  router.get("/google/status", (_req, res) => res.json({ enabled: googleEnabled }));
+  router.get(
+    "/google",
+    authLimiter,
+    asyncHandler(async (req, res) => {
+      if (!googleEnabled) {
+        res.redirect(`${config.frontendUrl}/login?error=google_unavailable`);
+        return;
+      }
+      const attempt = await beginGoogleLogin(req.query.next);
+      res.cookie("fp_google", attempt.browser, { ...googleCookie, maxAge: 10 * 60 * 1000 });
+      res.redirect(attempt.url);
+    }),
+  );
+  router.get(
+    "/google/callback",
+    authLimiter,
+    asyncHandler(async (req, res) => {
+      res.clearCookie("fp_google", googleCookie);
+      try {
+        const result = await finishGoogleLogin(req.query.state, req.cookies?.fp_google, req.query.code);
+        const tokens = await transaction(async (client) =>
+          startSessionIn(client, await googleUser(client, result.identity)),
+        );
+        setAuthCookies(res, tokens);
+        res.redirect(`${config.frontendUrl}${result.next}`);
+      } catch (error) {
+        const code =
+          error instanceof AppError && error.code === "GOOGLE_ACCOUNT_CONFLICT"
+            ? "google_conflict"
+            : error instanceof AppError && error.code === "GOOGLE_EMAIL_NOT_AUTHORITATIVE"
+              ? "google_email"
+              : "google";
+        res.redirect(`${config.frontendUrl}/login?error=${code}`);
+      }
+    }),
+  );
+
   router.post(
     "/signup",
     asyncHandler(async (req, res) => {
@@ -175,7 +220,7 @@ export function createAuthRouter(mailer: Mailer): Router {
           [email],
         );
         const user = result.rows[0];
-        if (!user || !(await bcrypt.compare(password, user.password_hash))) {
+        if (!user?.password_hash || !(await bcrypt.compare(password, user.password_hash))) {
           throw new AppError("INVALID_CREDENTIALS", "Invalid email or password", 401);
         }
         if (!user.email_verified)
@@ -318,7 +363,7 @@ export function createAuthRouter(mailer: Mailer): Router {
           [req.user!.id],
         );
         const user = result.rows[0];
-        if (!user || !(await bcrypt.compare(currentPassword, user.password_hash))) {
+        if (!user?.password_hash || !(await bcrypt.compare(currentPassword, user.password_hash))) {
           throw new AppError("INVALID_CREDENTIALS", "Current password is incorrect", 401);
         }
         await client.query("UPDATE users SET password_hash = $1 WHERE id = $2", [

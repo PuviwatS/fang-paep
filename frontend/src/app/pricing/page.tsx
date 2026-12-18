@@ -76,9 +76,7 @@ export default function PricingPage() {
         })}
       </div>
 
-      <p className={ui.muted}>
-        ยกเลิกได้ทุกเมื่อ ใช้ต่อได้จนจบรอบที่จ่ายไว้ · ตอนนี้ยังเป็นระบบชำระเงินทดสอบ
-      </p>
+      <p className={ui.muted}>ยกเลิกได้ทุกเมื่อ ใช้ต่อได้จนจบรอบที่จ่ายไว้</p>
     </div>
   );
 }

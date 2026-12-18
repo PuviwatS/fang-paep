@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+// Keep validation fixtures independent of a developer's local .env file.
+vi.mock("dotenv/config", () => ({}));
+
 const original = { ...process.env };
 afterEach(() => {
   process.env = { ...original };

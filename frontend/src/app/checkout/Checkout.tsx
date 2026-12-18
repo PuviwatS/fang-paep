@@ -9,23 +9,24 @@ import { api, ApiRequestError } from "@/lib/api/client";
 import type { Account, Plan } from "@/lib/api/types";
 import { formatBaht } from "@/lib/format";
 
-/**
- * MOCK checkout. No card form and no payment provider: pressing the button asks the server to
- * activate Plus directly, which only works while the database is in payments_mode = 'mock'.
- * Swap this page for the real provider's checkout (Stripe / Opn / 2C2P) before launch.
- */
-export function MockCheckout() {
+export function Checkout() {
   const router = useRouter();
   const planId = useSearchParams().get("plan");
   const { setAccount } = useAuth();
   const [plan, setPlan] = useState<Plan | null | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [mode, setMode] = useState<"mock" | "test" | "live" | "disabled">("disabled");
 
   useEffect(() => {
-    api
-      .get<Plan[]>("/api/plans")
-      .then((plans) => setPlan(plans.find((item) => item.id === planId) ?? null))
+    Promise.all([
+      api.get<Plan[]>("/api/plans"),
+      api.get<{ mode: typeof mode }>("/api/subscription/billing-mode"),
+    ])
+      .then(([plans, billing]) => {
+        setMode(billing.mode);
+        setPlan(plans.find((item) => item.id === planId) ?? null);
+      })
       .catch(() => setPlan(null));
   }, [planId]);
 
@@ -34,8 +35,14 @@ export function MockCheckout() {
     setBusy(true);
     setError(null);
     try {
-      setAccount(await api.post<Account>("/api/subscription/checkout", { planId: plan.id }));
-      router.replace("/account?welcome=plus");
+      const result = await api.post<{ url: string } | { account: Account }>("/api/subscription/checkout", {
+        planId: plan.id,
+      });
+      if ("url" in result) window.location.assign(result.url);
+      else {
+        setAccount(result.account);
+        router.replace("/account?welcome=plus");
+      }
     } catch (requestError) {
       setError(requestError instanceof ApiRequestError ? requestError.message : "ชำระเงินไม่สำเร็จ");
       setBusy(false);
@@ -59,9 +66,8 @@ export function MockCheckout() {
     <div className={ui.page}>
       <h1 className={ui.title}>ยืนยันการสมัคร</h1>
 
-      <p className={ui.notice} data-testid="mock-notice">
-        <strong>โหมดทดสอบ</strong> — ยังไม่มีการตัดเงินจริง กดปุ่มด้านล่างเพื่อเปิดสมาชิกพลัสทันที
-      </p>
+      {(mode === "mock" || mode === "test") && <p className={ui.notice}>โหมดทดสอบ: ไม่มีการตัดเงินจริง</p>}
+      {mode === "disabled" && <p className={ui.notice}>ระบบชำระเงินยังไม่เปิดให้บริการ</p>}
 
       <section className={ui.card}>
         <h2 className={ui.cardTitle}>{plan.name}</h2>
@@ -80,8 +86,8 @@ export function MockCheckout() {
           </p>
         )}
         <div className={ui.row}>
-          <button type="button" className={ui.button} disabled={busy} onClick={pay} data-testid="mock-pay">
-            {busy ? "กำลังดำเนินการ…" : `ชำระเงิน (ทดสอบ) ${formatBaht(plan.priceThb)}`}
+          <button type="button" className={ui.button} disabled={busy || mode === "disabled"} onClick={pay}>
+            {busy ? "กำลังดำเนินการ…" : mode === "mock" ? "เปิดสมาชิกทดลอง" : "ไปที่ Stripe"}
           </button>
           <Link href="/pricing" className={ui.ghostButton}>
             ยกเลิก
