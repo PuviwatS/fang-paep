@@ -23,19 +23,21 @@ export function AccountView() {
   const welcome = params.get("welcome");
   const processing = params.get("billing") === "processing";
   const { user, account, setAccount, signOut, refreshAccount } = useAuth();
-  const stripeActive = account?.isPlus && account.subscription?.provider === "stripe";
+  const paidActive =
+    account?.isPlus &&
+    (account.subscription?.provider === "stripe" || account.subscription?.provider === "stripe_promptpay");
   const [signingOut, setSigningOut] = useState(false);
   const [signOutError, setSignOutError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!processing || stripeActive) return;
+    if (!processing || paidActive) return;
     let attempts = 0;
     const timer = window.setInterval(() => {
       void refreshAccount();
       if (++attempts === 10) window.clearInterval(timer);
     }, 3000);
     return () => window.clearInterval(timer);
-  }, [processing, stripeActive, refreshAccount]);
+  }, [processing, paidActive, refreshAccount]);
 
   async function handleSignOut() {
     setSigningOut(true);
@@ -53,10 +55,10 @@ export function AccountView() {
   return (
     <div className={ui.page}>
       <h1 className={ui.title}>บัญชีของฉัน</h1>
-      {((stripeActive && processing) || (welcome === "plus" && account?.isPlus)) && (
+      {((paidActive && processing) || (welcome === "plus" && account?.isPlus)) && (
         <p className={ui.success}>ยินดีต้อนรับสู่พลัส! โฆษณาถูกปิดแล้ว และเล่นเกมย้อนหลังได้เลย</p>
       )}
-      {processing && !stripeActive && (
+      {processing && !paidActive && (
         <p className={ui.notice} role="status">
           กำลังรอ Stripe ยืนยันการชำระเงิน หากยังไม่อัปเดต ให้ลองรีเฟรชหน้านี้
         </p>
@@ -268,9 +270,11 @@ function SubscriptionCard({
             {subscription.billingInterval === "year" ? "ปี" : "เดือน"}
           </p>
           <p className={ui.muted}>
-            {subscription.cancelAtPeriodEnd
-              ? `ยกเลิกแล้ว ใช้ได้ถึง ${formatThaiDate(subscription.currentPeriodEnd)}`
-              : `ต่ออายุอัตโนมัติ ${formatThaiDate(subscription.currentPeriodEnd)}`}
+            {subscription.provider === "stripe_promptpay"
+              ? `ชำระผ่าน PromptPay ใช้ได้ถึง ${formatThaiDate(subscription.currentPeriodEnd)} · ไม่มีการตัดเงินอัตโนมัติ`
+              : subscription.cancelAtPeriodEnd
+                ? `ยกเลิกแล้ว ใช้ได้ถึง ${formatThaiDate(subscription.currentPeriodEnd)}`
+                : `ต่ออายุอัตโนมัติ ${formatThaiDate(subscription.currentPeriodEnd)}`}
           </p>
           {subscription.provider === "mock" && <p className={ui.notice}>โหมดทดสอบ: ยังไม่มีการตัดเงินจริง</p>}
           <div className={ui.row}>
@@ -283,6 +287,8 @@ function SubscriptionCard({
               >
                 จัดการการชำระเงิน
               </button>
+            ) : subscription.provider === "stripe_promptpay" ? (
+              <span className={ui.muted}>เลือกแพ็กเกจใหม่ได้เมื่อหมดอายุ</span>
             ) : subscription.cancelAtPeriodEnd ? (
               <button
                 type="button"

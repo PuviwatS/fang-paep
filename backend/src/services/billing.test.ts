@@ -125,6 +125,73 @@ it.skipIf(!hasTestDatabase())(
       subscription.status = "canceled";
       await deliver(payload).expect(204);
       expect(await hasPlus()).toBe(false);
+      await pool.query(
+        `INSERT INTO private.stripe_promptpay_orders
+         (checkout_session_id,user_id,customer_id,plan_id,billing_interval,amount_satang,currency,livemode)
+         VALUES ('cs_promptpay_test',$1,'cus_test','plus_monthly','month',4900,'thb',false)`,
+        [owner],
+      );
+      const promptPayPayload = JSON.stringify({
+        id: "evt_promptpay_paid",
+        type: "checkout.session.async_payment_succeeded",
+        livemode: false,
+        data: {
+          object: {
+            id: "cs_promptpay_test",
+            mode: "payment",
+            payment_status: "paid",
+            customer: "cus_test",
+            amount_total: 4900,
+            currency: "thb",
+            metadata: { fang_paep_provider: "promptpay", fang_paep_plan_id: "plus_monthly" },
+          },
+        },
+      });
+      const promptPaySignature = stripe.webhooks.generateTestHeaderString({
+        payload: promptPayPayload,
+        secret,
+      });
+      const deliverPromptPay = () =>
+        request(app)
+          .post("/api/stripe/webhook")
+          .type("json")
+          .set("Stripe-Signature", promptPaySignature)
+          .send(promptPayPayload);
+      const promptPayEvent = JSON.parse(promptPayPayload);
+      for (const invalidPayment of [{ payment_status: "unpaid" }, { amount_total: 1 }]) {
+        const invalidPayload = JSON.stringify({
+          ...promptPayEvent,
+          data: { object: { ...promptPayEvent.data.object, ...invalidPayment } },
+        });
+        await request(app)
+          .post("/api/stripe/webhook")
+          .type("json")
+          .set(
+            "Stripe-Signature",
+            stripe.webhooks.generateTestHeaderString({ payload: invalidPayload, secret }),
+          )
+          .send(invalidPayload)
+          .expect(204);
+        expect(await hasPlus()).toBe(false);
+      }
+      await deliverPromptPay().expect(204);
+      await deliverPromptPay().expect(204);
+      expect(await hasPlus()).toBe(true);
+      expect(
+        (
+          await pool.query(
+            "SELECT provider,status,stripe_subscription_id FROM subscriptions WHERE user_id=$1",
+            [owner],
+          )
+        ).rows,
+      ).toEqual([{ provider: "stripe_promptpay", status: "active", stripe_subscription_id: null }]);
+      expect((await pool.query("SELECT status FROM private.stripe_promptpay_orders")).rows).toEqual([
+        { status: "paid" },
+      ]);
+      expect(
+        (await pool.query("SELECT count(*)::int AS count FROM payments WHERE provider='stripe_promptpay'"))
+          .rows,
+      ).toEqual([{ count: 1 }]);
     } finally {
       await (await import("../config/db")).db.end();
       await pool.end();

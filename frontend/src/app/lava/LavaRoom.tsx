@@ -50,6 +50,8 @@ type Room = {
   clip: string | null;
   choices: { id: number; title: string }[];
   solution: string | null;
+  solutionArtist?: string | null;
+  solutionArtworkUrl?: string | null;
 };
 type Membership = { code: string; token: string };
 const storageKey = "fangpap:lava-room";
@@ -116,6 +118,7 @@ export function LavaRoom() {
   const [inviteCode, setInviteCode] = useState<string | null>(null);
   const [membership, setMembership] = useState<Membership | null>(null);
   const [room, setRoom] = useState<Room | null>(null);
+  const [dismissedResult, setDismissedResult] = useState<string | null>(null);
   const [clock, setClock] = useState(0);
   const [error, setError] = useState("");
   const [connectionError, setConnectionError] = useState("");
@@ -233,6 +236,7 @@ export function LavaRoom() {
     }
     setMembership(null);
     setRoom(null);
+    setDismissedResult(null);
     setError("");
     setConnectionError("");
     setCopied(null);
@@ -316,6 +320,7 @@ export function LavaRoom() {
       const next = await request<Room>(`/rooms/${membership.code}/${action}`, body, membership.token);
       setRoom(next);
       setClock(next.now);
+      if (action === "restart" || action === "start") setDismissedResult(null);
       if (action === "kick") setKickTarget(null);
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "ส่งคำตอบไม่สำเร็จ");
@@ -329,6 +334,7 @@ export function LavaRoom() {
   const active = room?.phase === "round" && clock >= room.startsAt && clock < room.deadline;
   const countdown = room?.phase === "round" && clock < room.startsAt;
   const remaining = room ? Math.max(0, Math.ceil((room.deadline - clock) / 1000)) : 0;
+  const resultKey = room && `${room.matchId ?? "first"}-${room.round}-${room.phase}-${room.startsAt}`;
   const you = room?.players.find((player) => player.id === room.you);
   const ceiling = room ? Math.max(20, (room.round + 1) * 10 + 5, room.nextLava + 5) : 20;
   const lanes = room ? [...room.players].sort((a, b) => a.id.localeCompare(b.id)) : [];
@@ -694,9 +700,9 @@ export function LavaRoom() {
               </ul>
             </section>
           )}
-          {(room.phase === "reveal" || room.phase === "finished") && (
+          {(room.phase === "reveal" || room.phase === "finished") && dismissedResult !== resultKey && (
             <LavaResults
-              key={`${room.round}-${room.phase}`}
+              key={resultKey}
               room={{ ...room, phase: room.phase }}
               remaining={remaining}
               busy={busy}
@@ -704,7 +710,22 @@ export function LavaRoom() {
               onLeave={() => void leave()}
               canRestart={room.host === room.you}
               onRestart={() => void send("restart")}
+              onDismiss={() => setDismissedResult(resultKey)}
             />
+          )}
+          {(room.phase === "reveal" || room.phase === "finished") && dismissedResult === resultKey && (
+            <section className={`${ui.card} ${styles.roundCard}`}>
+              <h2 className={ui.cardTitle}>{room.phase === "finished" ? "เกมจบแล้ว" : "อันดับสะสม"}</h2>
+              {room.phase === "reveal" && <p className={ui.muted}>รอบถัดไปใน {remaining} วินาที</p>}
+              <button className={ui.button} onClick={() => setDismissedResult(null)}>
+                {room.phase === "finished" ? "ดูผลการแข่งขัน" : "ดูผลรอบและเฉลยเพลง"}
+              </button>
+              {room.phase === "finished" && room.host === room.you && (
+                <button className={ui.ghostButton} disabled={busy} onClick={() => void send("restart")}>
+                  เล่นอีกครั้ง
+                </button>
+              )}
+            </section>
           )}
           {room.phase === "round" && (
             <section className={`${ui.card} ${styles.roundCard}`}>
@@ -768,7 +789,7 @@ export function LavaRoom() {
               </>
             </section>
           )}
-          {room.phase !== "finished" && (
+          {(room.phase !== "finished" || dismissedResult === resultKey) && (
             <div className={ui.row}>
               <button className={ui.ghostButton} disabled={busy} onClick={() => void leave()}>
                 ออกจากห้อง

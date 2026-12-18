@@ -76,7 +76,7 @@ export interface Subscription {
   priceThb: number;
   billingInterval: "month" | "year";
   status: "active" | "canceled" | "expired";
-  provider: "mock" | "stripe" | "opn";
+  provider: "mock" | "stripe" | "stripe_promptpay" | "opn";
   currentPeriodEnd: string;
   cancelAtPeriodEnd: boolean;
 }

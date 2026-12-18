@@ -17,7 +17,8 @@ it.skipIf(!hasTestDatabase())("runs a private invite match with eight seats and 
     await pool.query(`INSERT INTO artists(name) VALUES ('Test band'), ('Other band');
       INSERT INTO songs(id,title,artist_id,category) VALUES
       (1,'First',1,'rock'), (2,'Second',1,'rock'), (3,'Third',1,'rock'), (4,'Fourth',1,'rock'), (3000000000,'Other',2,'rock');
-      INSERT INTO song_previews(song_id,preview_url) SELECT id,'https://example.test/' || id FROM songs;`);
+      INSERT INTO song_previews(song_id,preview_url,artwork_url)
+      SELECT id,'https://example.test/' || id,'https://example.test/cover-' || id || '.jpg' FROM songs;`);
     const { createApp } = await import("../src/app");
     const client = request(createApp({ mailer: { send: async () => {} } }));
     const root = "/api/lava/rooms";
@@ -89,6 +90,8 @@ it.skipIf(!hasTestDatabase())("runs a private invite match with eight seats and 
     expect(started).toMatchObject({ configuredTotalRounds: 6, maxPlayers: 8 });
     expect(started.choices).toHaveLength(4);
     expect(started.solution).toBeNull();
+    expect(started.solutionArtist).toBeNull();
+    expect(started.solutionArtworkUrl).toBeNull();
     expect(JSON.stringify(started)).not.toContain(friend.token);
     await client.post(`${room}/join`).send({ name: "Late" }).expect(409);
     const {
@@ -118,6 +121,10 @@ it.skipIf(!hasTestDatabase())("runs a private invite match with eight seats and 
       solution: stored.state.songs[0].title,
     });
     expect(finished.players.filter((player: { alive: boolean }) => player.alive)).toHaveLength(1);
+    expect(finished).toMatchObject({
+      solutionArtist: stored.state.songs[0].id === 3000000000 ? "Other band" : "Test band",
+      solutionArtworkUrl: `https://example.test/cover-${stored.state.songs[0].id}.jpg`,
+    });
     await client.post(`${room}/leave`).set("X-Room-Token", friend.token).expect(200);
     await client.get(room).set("X-Room-Token", friend.token).expect(403);
     const { body: restarted } = await client

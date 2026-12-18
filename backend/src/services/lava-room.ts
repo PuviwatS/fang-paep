@@ -1,6 +1,12 @@
 import { randomInt, randomUUID } from "node:crypto";
 
-export type Song = { id: number; title: string; preview: string };
+export type Song = {
+  id: number;
+  title: string;
+  preview: string;
+  artist?: string | null;
+  artworkUrl?: string | null;
+};
 export type Player = {
   id: string;
   name: string;
@@ -205,6 +211,7 @@ export function answer(room: Room, player: Player, round: number, pick: number, 
 export function view(room: Room, player: Player, now: number) {
   const live = room.phase === "round";
   const target = room.songs[room.round];
+  const revealed = room.phase === "reveal" || room.phase === "finished";
   const completedRounds = room.phase === "lobby" ? 0 : live ? room.round : room.round + 1;
   const difficulty = room.difficulty ?? "normal";
   const configuredTotalRounds = room.totalRounds ?? 8;
@@ -244,6 +251,8 @@ export function view(room: Room, player: Player, now: number) {
     choices: live
       ? (room.choices ?? []).map((id) => ({ id, title: room.songs.find((song) => song.id === id)!.title }))
       : [],
-    solution: room.phase === "reveal" || room.phase === "finished" ? target.title : null,
+    solution: revealed ? (target?.title ?? null) : null,
+    solutionArtist: revealed ? (target?.artist ?? null) : null,
+    solutionArtworkUrl: revealed ? (target?.artworkUrl ?? null) : null,
   };
 }

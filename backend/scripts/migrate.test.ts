@@ -29,6 +29,7 @@ describe.skipIf(!hasTestDatabase())("migrate", () => {
       "lava_rooms_4.sql",
       "google_auth_5.sql",
       "profile_avatar_6.sql",
+      "promptpay_payments_7.sql",
     ]);
   });
   it("accepts the verified original Railway mixed-line-ending checksum", async () => {

@@ -8,3 +8,9 @@ Start in a Stripe sandbox. Create two recurring Prices in THB for Plus: 49 per m
 4. For local tests, use the [Stripe CLI](https://docs.stripe.com/stripe-cli/use-cli) with `stripe listen --forward-to localhost:4000/api/stripe/webhook` and use the signing secret it prints. Use the sandbox Prices and a test card. Check that completing, renewing and canceling a subscription updates the user's Plus status, and that replaying a webhook does not extend a period.
 
 Checkout only opens after all four variables are configured. The return page waits for confirmation from Stripe. An unpaid renewal cannot extend access beyond the last paid period. Existing mock subscriptions retain their dates. Use a separate staging database for sandbox checkout before enabling live Stripe credentials in production.
+
+## PromptPay QR
+
+Enable PromptPay in [Stripe payment methods](https://dashboard.stripe.com/settings/payment_methods) for the correct environment. Apply `promptpay_payments_7.sql`, then set `STRIPE_PROMPTPAY_ENABLED=true` on the backend. Keep the four existing Stripe variables.
+
+Add `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed`, and `checkout.session.expired` to the existing webhook endpoint. Keep the subscription events above. PromptPay uses Stripe-hosted Checkout in payment mode with one-time THB payments, granting the selected month or year of access after a verified paid event. Members purchase another period after expiration. Card checkout continues to use recurring Prices. Test the QR flow in the Stripe sandbox before switching to live credentials. See [Stripe's PromptPay guide](https://docs.stripe.com/payments/promptpay).

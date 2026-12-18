@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { PlayerAvatar } from "@/components/ui/PlayerAvatar";
 import styles from "./LavaResults.module.css";
 
@@ -27,12 +27,42 @@ type ResultRoom = {
   round: number;
   totalRounds: number;
   solution: string | null;
+  solutionArtist?: string | null;
+  solutionArtworkUrl?: string | null;
   lava: number;
   winner: string | null;
   you: string;
   players: Player[];
   roundResults?: RoundResult[];
 };
+
+function RevealedSong({ room, final }: { room: ResultRoom; final: boolean }) {
+  const [failedArtwork, setFailedArtwork] = useState<string | null>(null);
+  const artwork = room.solutionArtworkUrl;
+  return (
+    <div className={styles.songReveal}>
+      <div className={styles.songArtwork}>
+        {artwork && failedArtwork !== artwork ? (
+          // eslint-disable-next-line @next/next/no-img-element -- remote iTunes artwork
+          <img src={artwork} alt="" width={112} height={112} onError={() => setFailedArtwork(artwork)} />
+        ) : (
+          <span aria-hidden="true">♫</span>
+        )}
+      </div>
+      <div className={styles.songDetails}>
+        <p className={styles.answerLabel}>{final ? "เพลงสุดท้าย" : "เฉลยเพลง"}</p>
+        {final ? (
+          <h3>{room.solution ?? "กำลังเฉลย…"}</h3>
+        ) : (
+          <h2 id="lava-result-title" tabIndex={-1}>
+            {room.solution ?? "กำลังเฉลย…"}
+          </h2>
+        )}
+        {room.solutionArtist && <p className={styles.songArtist}>{room.solutionArtist}</p>}
+      </div>
+    </div>
+  );
+}
 
 function elapsed(milliseconds: number | null) {
   if (milliseconds === null) return "—";
@@ -137,6 +167,7 @@ export function LavaResults({
   onLeave,
   canRestart,
   onRestart,
+  onDismiss,
   error,
   busy,
 }: {
@@ -145,6 +176,7 @@ export function LavaResults({
   onLeave: () => void;
   canRestart: boolean;
   onRestart: () => void;
+  onDismiss: () => void;
   error?: string;
   busy: boolean;
 }) {
@@ -167,13 +199,24 @@ export function LavaResults({
       ref={modalRef}
       className={`${styles.modal} ${final ? styles.final : styles.reveal} ${final && room.winner ? styles.celebration : ""}`}
       aria-labelledby="lava-result-title"
-      onCancel={(event) => event.preventDefault()}
+      onCancel={(event) => {
+        event.preventDefault();
+        onDismiss();
+      }}
     >
+      <button
+        type="button"
+        className={styles.dismissButton}
+        aria-label="ปิดผลรอบและดูอันดับ"
+        onClick={onDismiss}
+      >
+        ×
+      </button>
       {final ? (
         <>
           {room.winner && <div className={styles.confetti} aria-hidden="true" />}
           <Podium players={room.players} winner={room.winner} />
-          {room.solution && <p className={styles.lastAnswer}>เพลงสุดท้ายคือ “{room.solution}”</p>}
+          {room.solution && <RevealedSong room={room} final />}
           {results.length > 0 && (
             <section className={styles.lastRound} aria-label="ผลรอบสุดท้าย">
               <h3>ผลรอบสุดท้าย</h3>
@@ -211,10 +254,7 @@ export function LavaResults({
             </span>
             <span className={styles.lavaBadge}>ลาวาสูง {room.lava} แต้ม</span>
           </div>
-          <p className={styles.answerLabel}>เฉลยเพลง</p>
-          <h2 id="lava-result-title" tabIndex={-1}>
-            {room.solution ?? "กำลังเฉลย…"}
-          </h2>
+          <RevealedSong room={room} final={false} />
           <p className={styles.nextRound}>
             {nextSeconds > 0 ? (
               <>

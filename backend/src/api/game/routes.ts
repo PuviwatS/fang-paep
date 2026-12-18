@@ -4,7 +4,7 @@ import { db } from "../../config/db";
 import { optionalAuth, requireAuth } from "../../middleware/auth";
 import { AppError, asyncHandler } from "../../middleware/error";
 import { gameCall, gameTransaction } from "../../services/game";
-import { billingMode, createBillingPortal, createCheckout } from "../../services/billing";
+import { billingMode, createBillingPortal, createCheckout, promptpayEnabled } from "../../services/billing";
 import { MAX_AVATAR_DATA_URL, normalizeAvatar } from "../../services/avatar";
 
 const router = Router();
@@ -184,15 +184,20 @@ router.post(
   "/subscription/checkout",
   requireAuth,
   asyncHandler(async (req, res) => {
-    const body = parse(z.object({ planId: z.string().min(1).max(64) }), req.body);
+    const body = parse(
+      z.object({ planId: z.string().min(1).max(64), method: z.enum(["card", "promptpay"]).default("card") }),
+      req.body,
+    );
     if (billingMode === "mock") {
+      if (body.method === "promptpay")
+        throw new AppError("payments_unavailable", "PromptPay ยังไม่เปิดให้บริการ", 503);
       res.json({ account: await call(req.user!, "public.mock_checkout", [body.planId]) });
       return;
     }
-    res.json(await createCheckout(req.user!, body.planId));
+    res.json(await createCheckout(req.user!, body.planId, body.method));
   }),
 );
-router.get("/subscription/billing-mode", (_req, res) => res.json({ mode: billingMode }));
+router.get("/subscription/billing-mode", (_req, res) => res.json({ mode: billingMode, promptpayEnabled }));
 router.post(
   "/subscription/portal",
   requireAuth,
@@ -202,9 +207,10 @@ router.post(
 );
 function changeLegacySubscription(user: { id: string }, action: "cancel" | "resume") {
   return gameTransaction(user, async (tx) => {
-    const stripe = await tx.query("SELECT 1 FROM subscriptions WHERE user_id=$1 AND provider='stripe'", [
-      user.id,
-    ]);
+    const stripe = await tx.query(
+      "SELECT 1 FROM subscriptions WHERE user_id=$1 AND provider IN ('stripe','stripe_promptpay')",
+      [user.id],
+    );
     if (stripe.rowCount) throw new AppError("use_billing_portal", "จัดการสมาชิกผ่าน Stripe", 409);
     const result = await tx.query(
       action === "cancel"

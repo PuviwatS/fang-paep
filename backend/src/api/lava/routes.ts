@@ -30,12 +30,18 @@ const conflict = (message: string) => new AppError("room_conflict", message, 409
 
 async function eligibleSongs(): Promise<Song[]> {
   const { rows } = await db.query<Omit<Song, "id"> & { id: string }>(
-    `SELECT DISTINCT ON (s.title) s.id::text,s.title,p.preview_url AS preview
-     FROM songs s JOIN song_previews p ON p.song_id=s.id
+    `SELECT DISTINCT ON (s.title) s.id::text,s.title,a.name AS artist,p.preview_url AS preview,p.artwork_url AS "artworkUrl"
+     FROM songs s JOIN artists a ON a.id=s.artist_id JOIN song_previews p ON p.song_id=s.id
      WHERE s.active ORDER BY s.title,s.id`,
   );
   if (rows.length < 4) throw new AppError("songs_unavailable", "มีเพลงพร้อมเล่นไม่พอ", 400);
-  return rows.map(({ id: songId, title, preview }) => ({ id: Number(songId), title, preview }));
+  return rows.map(({ id: songId, title, preview, artist, artworkUrl }) => ({
+    id: Number(songId),
+    title,
+    preview,
+    artist,
+    artworkUrl,
+  }));
 }
 
 function playlist(catalog: Song[], rounds: number) {

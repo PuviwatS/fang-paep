@@ -9,7 +9,13 @@ function room(): Room {
     startsAt: 100,
     deadline: 200,
     winner: null,
-    songs: [1, 2, 3, 4].map((id) => ({ id, title: `Song ${id}`, preview: `https://example.test/${id}` })),
+    songs: [1, 2, 3, 4].map((id) => ({
+      id,
+      title: `Song ${id}`,
+      preview: `https://example.test/${id}`,
+      artist: `Artist ${id}`,
+      artworkUrl: `https://example.test/${id}.jpg`,
+    })),
     players: ["a", "b"].map((id) => ({
       id,
       name: id,
@@ -83,6 +89,8 @@ describe("lava room", () => {
       deadline: 200,
       clip: state.songs[0].preview,
       solution: null,
+      solutionArtist: null,
+      solutionArtworkUrl: null,
       solved: false,
     });
     expect(JSON.stringify(other)).not.toContain("private-");
@@ -172,6 +180,11 @@ describe("lava room", () => {
     for (const player of state.players) answer(state, player, 0, 1, 150);
     advance(state, 200);
     expect(state.phase).toBe("reveal");
+    expect(view(state, state.players[0], 200)).toMatchObject({
+      solution: "Song 1",
+      solutionArtist: "Artist 1",
+      solutionArtworkUrl: "https://example.test/1.jpg",
+    });
     advance(state, 7200);
     expect(state).toMatchObject({ phase: "round", round: 1, startsAt: 10200, deadline: 22200 });
     expect(state.players.every((player) => player.alive && !player.solved)).toBe(true);

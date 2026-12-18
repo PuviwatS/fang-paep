@@ -76,7 +76,9 @@ export default function PricingPage() {
         })}
       </div>
 
-      <p className={ui.muted}>ยกเลิกได้ทุกเมื่อ ใช้ต่อได้จนจบรอบที่จ่ายไว้</p>
+      <p className={ui.muted}>
+        บัตรต่ออายุอัตโนมัติและยกเลิกได้ทุกเมื่อ · PromptPay ชำระครั้งเดียว ใช้ได้จนจบรอบที่จ่ายไว้
+      </p>
     </div>
   );
 }

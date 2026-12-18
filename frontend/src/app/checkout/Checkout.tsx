@@ -9,6 +9,9 @@ import { api, ApiRequestError } from "@/lib/api/client";
 import type { Account, Plan } from "@/lib/api/types";
 import { formatBaht } from "@/lib/format";
 
+type BillingMode = "mock" | "test" | "live" | "disabled";
+type CheckoutMethod = "card" | "promptpay";
+
 export function Checkout() {
   const router = useRouter();
   const planId = useSearchParams().get("plan");
@@ -16,15 +19,18 @@ export function Checkout() {
   const [plan, setPlan] = useState<Plan | null | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [mode, setMode] = useState<"mock" | "test" | "live" | "disabled">("disabled");
+  const [mode, setMode] = useState<BillingMode>("disabled");
+  const [promptpayEnabled, setPromptpayEnabled] = useState(false);
+  const [method, setMethod] = useState<CheckoutMethod>("card");
 
   useEffect(() => {
     Promise.all([
       api.get<Plan[]>("/api/plans"),
-      api.get<{ mode: typeof mode }>("/api/subscription/billing-mode"),
+      api.get<{ mode: BillingMode; promptpayEnabled: boolean }>("/api/subscription/billing-mode"),
     ])
       .then(([plans, billing]) => {
         setMode(billing.mode);
+        setPromptpayEnabled(billing.promptpayEnabled);
         setPlan(plans.find((item) => item.id === planId) ?? null);
       })
       .catch(() => setPlan(null));
@@ -37,6 +43,7 @@ export function Checkout() {
     try {
       const result = await api.post<{ url: string } | { account: Account }>("/api/subscription/checkout", {
         planId: plan.id,
+        method,
       });
       if ("url" in result) window.location.assign(result.url);
       else {
@@ -72,14 +79,41 @@ export function Checkout() {
       <section className={ui.card}>
         <h2 className={ui.cardTitle}>{plan.name}</h2>
         <p className={ui.muted}>
-          {formatBaht(plan.priceThb)} ต่อ{plan.billingInterval === "year" ? "ปี" : "เดือน"} · ต่ออายุอัตโนมัติ
-          ยกเลิกได้ทุกเมื่อ
+          {formatBaht(plan.priceThb)} ต่อ{plan.billingInterval === "year" ? "ปี" : "เดือน"}
         </p>
         <ul className={ui.muted}>
           {plan.features.map((feature) => (
             <li key={feature}>{feature}</li>
           ))}
         </ul>
+        {mode !== "mock" && (
+          <fieldset disabled={busy || mode === "disabled"} className={ui.form}>
+            <legend className={ui.cardTitle}>เลือกวิธีชำระเงิน</legend>
+            <button
+              type="button"
+              className={method === "card" ? ui.button : ui.ghostButton}
+              aria-pressed={method === "card"}
+              onClick={() => setMethod("card")}
+            >
+              บัตรเครดิตหรือเดบิต · ต่ออายุอัตโนมัติ
+            </button>
+            {promptpayEnabled && (
+              <button
+                type="button"
+                className={method === "promptpay" ? ui.button : ui.ghostButton}
+                aria-pressed={method === "promptpay"}
+                onClick={() => setMethod("promptpay")}
+              >
+                PromptPay · สแกน QR จ่ายครั้งเดียว
+              </button>
+            )}
+            <p className={ui.muted}>
+              {method === "promptpay"
+                ? "PromptPay ไม่ตัดเงินอัตโนมัติ เมื่อสมาชิกหมดอายุให้เลือกชำระใหม่เอง"
+                : "บัตรจะต่ออายุอัตโนมัติ คุณจัดการหรือยกเลิกได้จากหน้า Stripe"}
+            </p>
+          </fieldset>
+        )}
         {error && (
           <p className={ui.error} role="alert">
             {error}
@@ -87,7 +121,13 @@ export function Checkout() {
         )}
         <div className={ui.row}>
           <button type="button" className={ui.button} disabled={busy || mode === "disabled"} onClick={pay}>
-            {busy ? "กำลังดำเนินการ…" : mode === "mock" ? "เปิดสมาชิกทดลอง" : "ไปที่ Stripe"}
+            {busy
+              ? "กำลังดำเนินการ…"
+              : mode === "mock"
+                ? "เปิดสมาชิกทดลอง"
+                : method === "promptpay"
+                  ? "ไปที่ Stripe เพื่อสแกน QR"
+                  : "ไปที่ Stripe เพื่อชำระด้วยบัตร"}
           </button>
           <Link href="/pricing" className={ui.ghostButton}>
             ยกเลิก
