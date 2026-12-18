@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { useAudioClip } from "@/hooks/useAudioClip";
 import { useAuth } from "@/components/providers/AuthProvider";
 import { api } from "@/lib/api/client";
@@ -109,10 +109,11 @@ async function request<T>(path: string, body?: object, token?: string, signal?: 
 }
 
 export function LavaRoom() {
-  const { user, account } = useAuth();
+  const { ready: authReady, user, account } = useAuth();
   const [name, setName] = useState("");
   const [difficulty, setDifficulty] = useState<Difficulty>("normal");
   const [code, setCode] = useState("");
+  const [inviteCode, setInviteCode] = useState<string | null>(null);
   const [membership, setMembership] = useState<Membership | null>(null);
   const [room, setRoom] = useState<Room | null>(null);
   const [clock, setClock] = useState(0);
@@ -120,24 +121,62 @@ export function LavaRoom() {
   const [connectionError, setConnectionError] = useState("");
   const [busy, setBusy] = useState(false);
   const [ready, setReady] = useState(false);
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState<"code" | "link" | null>(null);
+  const [shareLink, setShareLink] = useState("");
   const [kickTarget, setKickTarget] = useState<{ id: string; name: string } | null>(null);
   const requestVersion = useRef(0);
+  const entering = useRef(false);
+  const attemptedInvite = useRef<string | null>(null);
   const submitting = useRef(false);
   const clockOffset = useRef(0);
   const { play, stop, isPlaying, error: audioError } = useAudioClip(room?.clip ?? null);
   const playerName = account?.profile?.displayName ?? name;
+  const canEnter = authReady && !!playerName.trim();
+
+  const clearInvite = useCallback(() => {
+    setInviteCode(null);
+    const url = new URL(window.location.href);
+    if (url.searchParams.has("room")) {
+      url.searchParams.delete("room");
+      window.history.replaceState(window.history.state, "", url);
+    }
+  }, []);
 
   useEffect(() => {
+    const rawInvite = new URLSearchParams(window.location.search).get("room");
+    const invited = rawInvite?.trim().toUpperCase();
+    if (invited && /^[A-F0-9]{8}$/.test(invited)) {
+      setCode(invited);
+      setInviteCode(invited);
+    } else if (rawInvite !== null) {
+      setError("ลิงก์เชิญไม่ถูกต้อง กรุณาตรวจสอบรหัสห้อง");
+    }
     try {
       const saved = JSON.parse(sessionStorage.getItem(storageKey) ?? "null") as Membership | null;
-      if (saved && /^[A-F0-9]{8}$/.test(saved.code) && /^[a-f0-9]{64}$/.test(saved.token))
+      if (saved && /^[A-F0-9]{8}$/.test(saved.code) && /^[a-f0-9]{64}$/.test(saved.token)) {
         setMembership(saved);
+        if (saved.code === invited) clearInvite();
+      }
     } catch {
       /* Storage may be unavailable. */
     }
     setReady(true);
-  }, []);
+  }, [clearInvite]);
+
+  async function copyInvite(kind: "code" | "link") {
+    if (!membership) return;
+    const url = new URL("/lava", window.location.origin);
+    url.searchParams.set("room", membership.code);
+    setCopied(null);
+    setShareLink("");
+    try {
+      await navigator.clipboard.writeText(kind === "link" ? url.href : membership.code);
+      setCopied(kind);
+    } catch {
+      if (kind === "link") setShareLink(url.href);
+      else setError("คัดลอกอัตโนมัติไม่ได้ กรุณาคัดลอกรหัสห้องด้วยตนเอง");
+    }
+  }
 
   useEffect(() => {
     if (!membership) return;
@@ -196,7 +235,8 @@ export function LavaRoom() {
     setRoom(null);
     setError("");
     setConnectionError("");
-    setCopied(false);
+    setCopied(null);
+    setShareLink("");
     setKickTarget(null);
   }
 
@@ -214,29 +254,56 @@ export function LavaRoom() {
     }
   }
 
-  async function enter(event: FormEvent<HTMLFormElement>, join: boolean) {
-    event.preventDefault();
-    setBusy(true);
-    setError("");
-    try {
-      const result = await api.post<Membership & { room: Room }>(
-        join ? `/api/lava/rooms/${code.toUpperCase()}/join` : "/api/lava/rooms",
-        { name: playerName, difficulty },
-      );
-      const current = { code: result.code, token: result.token };
+  const enterRoom = useCallback(
+    async (join: boolean) => {
+      if (entering.current || busy || !canEnter || (join && !/^[A-F0-9]{8}$/.test(code))) return;
+      entering.current = true;
+      setBusy(true);
+      setError("");
       try {
-        sessionStorage.setItem(storageKey, JSON.stringify(current));
-      } catch {
-        /* Storage may be unavailable. */
+        const result = await api.post<Membership & { room: Room }>(
+          join ? `/api/lava/rooms/${code.toUpperCase()}/join` : "/api/lava/rooms",
+          { name: playerName, difficulty },
+        );
+        const current = { code: result.code, token: result.token };
+        try {
+          sessionStorage.setItem(storageKey, JSON.stringify(current));
+        } catch {
+          /* Storage may be unavailable. */
+        }
+        setClock(result.room.now);
+        setRoom(result.room);
+        setMembership(current);
+        clearInvite();
+      } catch (failure) {
+        setError(failure instanceof Error ? failure.message : "เข้าห้องไม่สำเร็จ");
+      } finally {
+        entering.current = false;
+        setBusy(false);
       }
-      setClock(result.room.now);
-      setRoom(result.room);
-      setMembership(current);
-    } catch (failure) {
-      setError(failure instanceof Error ? failure.message : "เข้าห้องไม่สำเร็จ");
-    } finally {
-      setBusy(false);
-    }
+    },
+    [busy, canEnter, clearInvite, code, difficulty, playerName],
+  );
+
+  useEffect(() => {
+    if (
+      !ready ||
+      !authReady ||
+      !user ||
+      !account?.profile ||
+      membership ||
+      !inviteCode ||
+      busy ||
+      attemptedInvite.current === inviteCode
+    )
+      return;
+    attemptedInvite.current = inviteCode;
+    void enterRoom(true);
+  }, [ready, authReady, user, account?.profile, membership, inviteCode, busy, enterRoom]);
+
+  function enter(event: FormEvent<HTMLFormElement>, join: boolean) {
+    event.preventDefault();
+    void enterRoom(join);
   }
 
   async function send(action: "start" | "answer" | "settings" | "kick" | "restart", body: object = {}) {
@@ -295,8 +362,8 @@ export function LavaRoom() {
             <div className={styles.record} aria-hidden="true">
               <span>♫</span>
             </div>
-            <h2>พร้อมแข่งกับเพื่อน?</h2>
-            <p className={ui.muted}>สุ่มเพลงไทย · 2–8 คน</p>
+            <h2>{inviteCode ? "เพื่อนชวนคุณมาเล่น!" : "พร้อมแข่งกับเพื่อน?"}</h2>
+            <p className={ui.muted}>{inviteCode ? "หนีลาวา · ห้อง " + inviteCode : "สุ่มเพลงไทย · 2–8 คน"}</p>
           </div>
           {user && account?.profile ? (
             <div className={styles.profilePreview}>
@@ -318,43 +385,67 @@ export function LavaRoom() {
               />
             </label>
           )}
-          <div className={styles.options}>
-            <form className={ui.card} onSubmit={(event) => void enter(event, false)}>
-              <h2 className={ui.cardTitle}>สร้างห้อง</h2>
-              <p className={ui.muted}>เปิดห้องใหม่แล้วส่งรหัสให้เพื่อน</p>
-              <DifficultyPicker value={difficulty} onChange={setDifficulty} />
-              <button className={ui.button} disabled={busy || !playerName.trim()}>
-                สร้างห้อง
+          {inviteCode ? (
+            <form className={ui.form} onSubmit={(event) => void enter(event, true)}>
+              <button className={ui.button} disabled={busy || !canEnter}>
+                {busy ? "กำลังเข้าห้อง…" : "เข้าห้องเพื่อน"}
+              </button>
+              <button type="button" className={ui.ghostButton} disabled={busy} onClick={clearInvite}>
+                สร้างห้องหรือกรอกรหัสอื่น
               </button>
             </form>
-            <form className={ui.card} onSubmit={(event) => void enter(event, true)}>
-              <h2 className={ui.cardTitle}>เข้าห้องเพื่อน</h2>
-              <label className={ui.field}>
-                รหัสห้อง
-                <input
-                  className={ui.input}
-                  value={code}
-                  onChange={(e) =>
-                    setCode(
-                      e.target.value
-                        .toUpperCase()
-                        .replace(/[^A-F0-9]/g, "")
-                        .slice(0, 8),
-                    )
-                  }
-                  maxLength={8}
-                  autoComplete="off"
-                  spellCheck={false}
-                />
-              </label>
-              <button className={ui.ghostButton} disabled={busy || !playerName.trim() || code.length !== 8}>
-                เข้าห้อง
-              </button>
-            </form>
-          </div>
+          ) : (
+            <div className={styles.options}>
+              <form className={ui.card} onSubmit={(event) => void enter(event, false)}>
+                <h2 className={ui.cardTitle}>สร้างห้อง</h2>
+                <p className={ui.muted}>เปิดห้องใหม่แล้วส่งลิงก์หรือรหัสให้เพื่อน</p>
+                <DifficultyPicker value={difficulty} onChange={setDifficulty} />
+                <button className={ui.button} disabled={busy || !canEnter}>
+                  สร้างห้อง
+                </button>
+              </form>
+              <form className={ui.card} onSubmit={(event) => void enter(event, true)}>
+                <h2 className={ui.cardTitle}>เข้าห้องเพื่อน</h2>
+                <label className={ui.field}>
+                  รหัสห้อง
+                  <input
+                    className={ui.input}
+                    value={code}
+                    onChange={(e) =>
+                      setCode(
+                        e.target.value
+                          .toUpperCase()
+                          .replace(/[^A-F0-9]/g, "")
+                          .slice(0, 8),
+                      )
+                    }
+                    maxLength={8}
+                    autoComplete="off"
+                    spellCheck={false}
+                  />
+                </label>
+                <button className={ui.ghostButton} disabled={busy || !canEnter || code.length !== 8}>
+                  เข้าห้อง
+                </button>
+              </form>
+            </div>
+          )}
         </section>
       ) : (
         <>
+          {inviteCode && inviteCode !== membership.code && (
+            <div className={ui.notice}>
+              เพื่อนเชิญเข้าห้อง {inviteCode} · ออกจากห้องปัจจุบันก่อนเพื่อเข้าห้องใหม่
+              <div className={ui.row}>
+                <button className={ui.ghostButton} disabled={busy} onClick={() => void leave()}>
+                  ออกจากห้องแล้วเข้าห้องที่เชิญ
+                </button>
+                <button className={ui.ghostButton} onClick={clearInvite}>
+                  อยู่ห้องเดิม
+                </button>
+              </div>
+            </div>
+          )}
           {room.phase === "lobby" ? (
             <section className={styles.lobby} aria-label="ห้องรอผู้เล่น">
               <div className={styles.lobbyTop}>
@@ -397,21 +488,31 @@ export function LavaRoom() {
                 <div className={styles.centerRoom}>
                   <span>รหัสห้อง</span>
                   <strong className={styles.code}>{membership.code}</strong>
-                  <button
-                    className={ui.ghostButton}
-                    onClick={() =>
-                      void navigator.clipboard
-                        .writeText(membership.code)
-                        .then(() => setCopied(true))
-                        .catch(() => setCopied(false))
-                    }
-                  >
-                    {copied ? "คัดลอกแล้ว" : "คัดลอก"}
+                  <button className={ui.ghostButton} onClick={() => void copyInvite("code")}>
+                    {copied === "code" ? "คัดลอกรหัสแล้ว" : "คัดลอกรหัส"}
                   </button>
                   <b>รวมเพลงไทย</b>
                 </div>
               </div>
               <div className={styles.lobbyBottom}>
+                <button
+                  type="button"
+                  className={`${ui.button} ${styles.inviteButton}`}
+                  onClick={() => void copyInvite("link")}
+                >
+                  {copied === "link" ? "✓ คัดลอกลิงก์แล้ว" : "คัดลอกลิงก์เชิญเพื่อน"}
+                </button>
+                {shareLink && (
+                  <label className={styles.shareLink}>
+                    คัดลอกลิงก์นี้ส่งให้เพื่อน
+                    <input
+                      className={ui.input}
+                      value={shareLink}
+                      readOnly
+                      onFocus={(event) => event.target.select()}
+                    />
+                  </label>
+                )}
                 {room.host === room.you ? (
                   <section className={styles.hostControls} aria-label="ตั้งค่าห้อง">
                     <h2>ตั้งค่าห้อง</h2>

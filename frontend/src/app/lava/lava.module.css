@@ -178,6 +178,29 @@
 .lobbyBottom button {
   min-width: min(100%, 240px);
 }
+.lobbyBottom .inviteButton {
+  width: min(100%, 320px);
+  border-color: #ffb68a;
+  color: #2c1b27;
+  background: #ffbc94;
+  transition:
+    transform 160ms ease,
+    background 160ms ease;
+}
+.inviteButton:hover {
+  background: #ffd0ad;
+}
+.inviteButton:active {
+  transform: scale(0.97);
+}
+.shareLink {
+  display: grid;
+  gap: 6px;
+  width: min(100%, 420px);
+  font-size: 0.85rem;
+  color: var(--color-muted);
+  text-align: left;
+}
 .arrival {
   display: grid;
   justify-items: center;
