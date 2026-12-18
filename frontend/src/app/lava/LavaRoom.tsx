@@ -6,6 +6,7 @@ import { useAuth } from "@/components/providers/AuthProvider";
 import { api } from "@/lib/api/client";
 import Link from "next/link";
 import { PlayerAvatar } from "@/components/ui/PlayerAvatar";
+import { LavaResults } from "./LavaResults";
 import ui from "@/components/ui/Page.module.css";
 import styles from "./lava.module.css";
 
@@ -34,6 +35,15 @@ type Room = {
   nextLava: number;
   roundPoints: number;
   players: { id: string; name: string; alive: boolean; score: number; avatarUrl?: string | null }[];
+  roundResults?: {
+    id: string;
+    name: string;
+    avatarUrl?: string | null;
+    answerMs: number | null;
+    correct: boolean;
+    points: number;
+    alive: boolean;
+  }[];
   clip: string | null;
   choices: { id: number; title: string }[];
   solution: string | null;
@@ -251,7 +261,6 @@ export function LavaRoom() {
   const countdown = room?.phase === "round" && clock < room.startsAt;
   const remaining = room ? Math.max(0, Math.ceil((room.deadline - clock) / 1000)) : 0;
   const you = room?.players.find((player) => player.id === room.you);
-  const winner = room?.players.find((player) => player.id === room.winner);
   const ceiling = room ? Math.max(20, (room.round + 1) * 10 + 5, room.nextLava + 5) : 20;
   const lanes = room ? [...room.players].sort((a, b) => a.id.localeCompare(b.id)) : [];
   useEffect(() => {
@@ -495,12 +504,16 @@ export function LavaRoom() {
               </ul>
             </section>
           )}
-          {room.phase === "lobby" ? null : room.phase === "finished" ? (
-            <section className={`${ui.card} ${styles.roundCard}`} aria-live="polite">
-              <h2 className={ui.cardTitle}>{winner ? `${winner.name} ชนะ!` : "ทุกคนตกลาวา ไม่มีผู้ชนะ"}</h2>
-              <p className={ui.muted}>เฉลยเพลงสุดท้าย: {room.solution}</p>
-            </section>
-          ) : (
+          {(room.phase === "reveal" || room.phase === "finished") && (
+            <LavaResults
+              key={`${room.round}-${room.phase}`}
+              room={{ ...room, phase: room.phase }}
+              remaining={remaining}
+              busy={busy}
+              onLeave={() => void leave()}
+            />
+          )}
+          {room.phase === "round" && (
             <section className={`${ui.card} ${styles.roundCard}`}>
               <div className={styles.roomLine}>
                 <h2 className={ui.cardTitle}>
@@ -510,63 +523,58 @@ export function LavaRoom() {
                   {countdown ? Math.ceil((room.startsAt - clock) / 1000) : remaining} วิ
                 </span>
               </div>
-              {room.phase === "reveal" ? (
-                <p role="status">
-                  เฉลย: {room.solution} · ลาวาขึ้นถึง {room.lava} แต้ม
-                  {you?.alive ? " · คุณรอด!" : " · คุณตกลาวา"}
-                </p>
-              ) : (
-                <>
-                  <div className={ui.row}>
+              <>
+                <div className={ui.row}>
+                  <button
+                    className={ui.button}
+                    disabled={!active}
+                    onClick={() => (isPlaying ? stop() : void play(room.clipSeconds ?? 12))}
+                  >
+                    {isPlaying ? "หยุดฟัง" : "ฟังท่อนเพลง"}
+                  </button>
+                  <span className={ui.muted} role="status">
+                    {countdown
+                      ? "เตรียมตัว"
+                      : !active
+                        ? "หมดเวลา"
+                        : !you?.alive
+                          ? "ตกลาวาแล้ว · ดูเพื่อนเล่นต่อได้"
+                          : room.picked !== null
+                            ? room.solved
+                              ? `ตอบถูก! +${room.roundPoints} แต้ม · รอเพื่อนตอบ`
+                              : "ตอบผิด · รอเพื่อนตอบ"
+                            : "เลือกเพลงให้ทัน"}
+                  </span>
+                </div>
+                {audioError && (
+                  <p className={ui.error} role="alert">
+                    {audioError}
+                  </p>
+                )}
+                <div className={styles.options}>
+                  {room.choices.map((choice) => (
                     <button
-                      className={ui.button}
-                      disabled={!active}
-                      onClick={() => (isPlaying ? stop() : void play(room.clipSeconds ?? 12))}
+                      key={choice.id}
+                      type="button"
+                      className={ui.ghostButton}
+                      aria-pressed={room.picked === choice.id}
+                      disabled={busy || !active || !you?.alive || room.picked !== null}
+                      onClick={() => void send("answer", { round: room.round, songId: choice.id })}
                     >
-                      {isPlaying ? "หยุดฟัง" : "ฟังท่อนเพลง"}
+                      {choice.title}
                     </button>
-                    <span className={ui.muted} role="status">
-                      {countdown
-                        ? "เตรียมตัว"
-                        : !active
-                          ? "หมดเวลา"
-                          : !you?.alive
-                            ? "ตกลาวาแล้ว · ดูเพื่อนเล่นต่อได้"
-                            : room.picked !== null
-                              ? room.solved
-                                ? `ตอบถูก! +${room.roundPoints} แต้ม`
-                                : "ตอบผิด · ไม่ได้แต้ม"
-                              : "เลือกเพลงให้ทัน"}
-                    </span>
-                  </div>
-                  {audioError && (
-                    <p className={ui.error} role="alert">
-                      {audioError}
-                    </p>
-                  )}
-                  <div className={styles.options}>
-                    {room.choices.map((choice) => (
-                      <button
-                        key={choice.id}
-                        type="button"
-                        className={ui.ghostButton}
-                        aria-pressed={room.picked === choice.id}
-                        disabled={busy || !active || !you?.alive || room.picked !== null}
-                        onClick={() => void send("answer", { round: room.round, songId: choice.id })}
-                      >
-                        {choice.title}
-                      </button>
-                    ))}
-                  </div>
-                </>
-              )}
+                  ))}
+                </div>
+              </>
             </section>
           )}
-          <div className={ui.row}>
-            <button className={ui.ghostButton} disabled={busy} onClick={() => void leave()}>
-              {room.phase === "finished" ? "กลับไปหน้าห้อง" : "ออกจากห้อง"}
-            </button>
-          </div>
+          {room.phase !== "finished" && (
+            <div className={ui.row}>
+              <button className={ui.ghostButton} disabled={busy} onClick={() => void leave()}>
+                ออกจากห้อง
+              </button>
+            </div>
+          )}
         </>
       )}
     </div>

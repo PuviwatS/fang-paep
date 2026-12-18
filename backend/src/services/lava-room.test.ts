@@ -87,6 +87,32 @@ describe("lava room", () => {
     });
     expect(JSON.stringify(other)).not.toContain("private-");
     expect(other.players[0]).not.toHaveProperty("solved");
+    expect(other.roundResults).toEqual([]);
+  });
+
+  it("ends a round as soon as every active player answers and publishes speed-ranked results", () => {
+    const state = room();
+    state.players.push({
+      id: "c",
+      name: "c",
+      credential: "private-c",
+      alive: true,
+      time: 0,
+      solved: false,
+    });
+    startRound(state, 0);
+    state.startsAt = 0;
+    state.deadline = 12000;
+    expect(answer(state, state.players[0], 0, state.songs[0].id, 900)).toBe(true);
+    expect(answer(state, state.players[1], 0, state.songs[1].id, 400)).toBe(true);
+    expect(state.phase).toBe("round");
+    expect(answer(state, state.players[2], 0, state.songs[0].id, 1300)).toBe(true);
+    expect(state).toMatchObject({ phase: "reveal", deadline: 8300 });
+    expect(view(state, state.players[0], 1300).roundResults).toEqual([
+      expect.objectContaining({ id: "a", correct: true, answerMs: 900, points: 10, alive: true }),
+      expect.objectContaining({ id: "c", correct: true, answerMs: 1300, points: 10, alive: true }),
+      expect.objectContaining({ id: "b", correct: false, answerMs: 400, points: 0, alive: false }),
+    ]);
   });
 
   it("eliminates players at the deadline and declares the last survivor", () => {
@@ -103,6 +129,30 @@ describe("lava room", () => {
       solution: "Song 1",
     });
     expect(state.players.map((player) => player.alive)).toEqual([false, true]);
+  });
+
+  it("keeps every original player in timeout results for legacy rooms without a participant snapshot", () => {
+    const state = room();
+    for (let index = 2; index < 8; index++) {
+      state.players.push({
+        id: `player-${index}`,
+        name: `player-${index}`,
+        credential: `private-${index}`,
+        alive: true,
+        time: 0,
+        solved: false,
+      });
+    }
+    state.players[0].score = 1;
+    advance(state, state.deadline);
+    const results = view(state, state.players[0], state.deadline).roundResults;
+    expect(results).toHaveLength(8);
+    expect(results).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: "a", answerMs: null, correct: false, alive: true }),
+        expect.objectContaining({ id: "player-7", answerMs: null, correct: false, alive: false }),
+      ]),
+    );
   });
 
   it("uses points then total correct answer time if several players survive the full playlist", () => {
@@ -122,8 +172,8 @@ describe("lava room", () => {
     for (const player of state.players) answer(state, player, 0, 1, 150);
     advance(state, 200);
     expect(state.phase).toBe("reveal");
-    advance(state, 4000);
-    expect(state).toMatchObject({ phase: "round", round: 1, startsAt: 7000, deadline: 19000 });
+    advance(state, 7200);
+    expect(state).toMatchObject({ phase: "round", round: 1, startsAt: 10200, deadline: 22200 });
     expect(state.players.every((player) => player.alive && !player.solved)).toBe(true);
   });
 });

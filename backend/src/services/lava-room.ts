@@ -12,6 +12,17 @@ export type Player = {
   roundPoints?: number;
   solved: boolean;
   picked?: number;
+  answerMs?: number;
+};
+
+export type RoundResult = {
+  id: string;
+  name: string;
+  avatarUrl?: string | null;
+  answerMs: number | null;
+  correct: boolean;
+  points: number;
+  alive: boolean;
 };
 
 export const difficulties = {
@@ -52,6 +63,8 @@ export type Room = {
   deadline: number;
   winner: string | null;
   choices?: number[];
+  roundPlayerIds?: string[];
+  roundResults?: RoundResult[];
 };
 
 export function shuffle<T>(items: readonly T[]): T[] {
@@ -70,25 +83,42 @@ export function startRound(room: Room, now: number) {
     ...shuffle(room.songs.filter((song) => song.id !== target.id)).slice(0, 3),
   ]).map((song) => song.id);
   room.phase = "round";
+  room.roundPlayerIds = room.players.filter((player) => player.alive).map((player) => player.id);
+  delete room.roundResults;
   room.startsAt = now + 3000;
   room.deadline = room.startsAt + difficulties[room.difficulty ?? "normal"].duration;
   for (const player of room.players) {
     player.solved = false;
     player.roundPoints = 0;
     delete player.picked;
+    delete player.answerMs;
   }
 }
 
-export function advance(room: Room, now: number): boolean {
-  if (now < room.deadline) return false;
-  if (room.phase === "reveal") {
-    room.round++;
-    startRound(room, now);
-    return true;
-  }
-  if (room.phase !== "round") return false;
+function resolveRound(room: Room, now: number) {
+  const participants =
+    room.roundPlayerIds ?? room.players.filter((player) => player.alive).map((player) => player.id);
   const lava = lavaHeight(room, room.round + 1);
   for (const player of room.players) player.alive &&= (player.score ?? 0) >= lava;
+  room.roundResults = participants
+    .map((id) => room.players.find((player) => player.id === id))
+    .filter((player): player is Player => Boolean(player))
+    .map((player) => ({
+      id: player.id,
+      name: player.name,
+      avatarUrl: player.avatarUrl ?? null,
+      answerMs: player.answerMs ?? null,
+      correct: player.solved,
+      points: player.roundPoints ?? 0,
+      alive: player.alive,
+    }))
+    .sort(
+      (a, b) =>
+        Number(b.correct) - Number(a.correct) ||
+        Number(a.answerMs === null) - Number(b.answerMs === null) ||
+        (a.answerMs ?? Number.MAX_SAFE_INTEGER) - (b.answerMs ?? Number.MAX_SAFE_INTEGER) ||
+        a.name.localeCompare(b.name),
+    );
   const survivors = room.players.filter((player) => player.alive);
   if (survivors.length <= 1 || room.round + 1 === room.songs.length) {
     survivors.sort(rankPlayers);
@@ -96,8 +126,25 @@ export function advance(room: Room, now: number): boolean {
     room.phase = "finished";
   } else {
     room.phase = "reveal";
-    room.deadline = now + 3000;
+    room.deadline = now + 7000;
   }
+}
+
+export function advance(room: Room, now: number): boolean {
+  if (room.phase === "reveal") {
+    if (now < room.deadline) return false;
+    room.round++;
+    startRound(room, now);
+    return true;
+  }
+  if (room.phase !== "round") return false;
+  const participants =
+    room.roundPlayerIds ?? room.players.filter((player) => player.alive).map((player) => player.id);
+  const allAnswered = participants.every((id) =>
+    room.players.some((player) => player.id === id && player.picked !== undefined),
+  );
+  if (now < room.deadline && !allAnswered) return false;
+  resolveRound(room, now);
   return true;
 }
 
@@ -113,13 +160,15 @@ export function answer(room: Room, player: Player, round: number, pick: number, 
   )
     return false;
   player.picked = pick;
+  player.answerMs = now - room.startsAt;
   player.solved = room.songs[round].id === pick;
   if (player.solved) {
-    const elapsed = now - room.startsAt;
+    const elapsed = player.answerMs;
     player.time += elapsed;
     player.roundPoints = pointsForAnswer(elapsed);
     player.score = (player.score ?? 0) + player.roundPoints;
   }
+  advance(room, now);
   return true;
 }
 
@@ -146,6 +195,7 @@ export function view(room: Room, player: Player, now: number) {
     lava: lavaHeight(room, completedRounds),
     nextLava: lavaHeight(room, Math.min(completedRounds + 1, room.songs.length)),
     roundPoints: player.roundPoints ?? 0,
+    roundResults: room.phase === "reveal" || room.phase === "finished" ? (room.roundResults ?? []) : [],
     players: (room.phase === "lobby" ? room.players : [...room.players].sort(rankPlayers)).map(
       ({ id, name, alive, score, avatarUrl }) => ({
         id,

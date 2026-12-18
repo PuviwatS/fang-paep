@@ -1,0 +1,207 @@
+"use client";
+
+import { useEffect, useRef } from "react";
+import { PlayerAvatar } from "@/components/ui/PlayerAvatar";
+import styles from "./LavaResults.module.css";
+
+type Player = {
+  id: string;
+  name: string;
+  score: number;
+  alive: boolean;
+  avatarUrl?: string | null;
+};
+
+type RoundResult = {
+  id: string;
+  name: string;
+  avatarUrl?: string | null;
+  answerMs: number | null;
+  correct: boolean;
+  points: number;
+  alive: boolean;
+};
+
+type ResultRoom = {
+  phase: "reveal" | "finished";
+  round: number;
+  totalRounds: number;
+  solution: string | null;
+  lava: number;
+  winner: string | null;
+  you: string;
+  players: Player[];
+  roundResults?: RoundResult[];
+};
+
+function elapsed(milliseconds: number | null) {
+  if (milliseconds === null) return "—";
+  return `${(milliseconds / 1000).toFixed(2)} วิ`;
+}
+
+function resultText(result: RoundResult, fastest: boolean) {
+  if (result.correct) return fastest && result.answerMs !== null ? "เร็วที่สุด · ตอบถูก" : "ตอบถูก";
+  if (result.answerMs === null) return "หมดเวลา";
+  return "ตอบผิด";
+}
+
+function RoundRanking({ results, you }: { results: RoundResult[]; you: string }) {
+  const fastestCorrect = results.findIndex((result) => result.correct && result.answerMs !== null);
+  return (
+    <ol className={styles.roundRanking} aria-label="ผลความเร็วของรอบนี้">
+      {results.map((result, index) => (
+        <li
+          key={result.id}
+          className={`${result.id === you ? styles.yourResult : ""} ${
+            result.correct ? "" : result.answerMs === null ? styles.timeout : styles.incorrect
+          }`}
+        >
+          <span className={styles.position}>{index + 1}</span>
+          <PlayerAvatar
+            id={result.id}
+            name={result.name}
+            avatarUrl={result.avatarUrl}
+            className={styles.avatar}
+          />
+          <span className={styles.resultName}>
+            <strong>{result.name}</strong>
+            <small className={index === fastestCorrect ? styles.fastest : ""}>
+              {resultText(result, index === fastestCorrect)}
+              {!result.alive && " · ตกลาวา"}
+            </small>
+          </span>
+          <span className={styles.elapsed}>{elapsed(result.answerMs)}</span>
+          <b className={result.correct ? styles.points : styles.noPoints}>{`+${result.points} แต้ม`}</b>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+function Podium({ players, winner }: { players: Player[]; winner: string | null }) {
+  const top = players.slice(0, 3);
+  const medals = ["🥇", "🥈", "🥉"];
+  return (
+    <>
+      <div className={styles.winnerBanner}>
+        <span aria-hidden="true">{winner ? "🏆" : "🌋"}</span>
+        <div>
+          <p>เกมจบแล้ว</p>
+          <h2 id="lava-result-title" tabIndex={-1}>
+            {winner
+              ? `${players.find((player) => player.id === winner)?.name ?? "ผู้รอดคนสุดท้าย"} ชนะ!`
+              : "ไม่มีผู้รอดชีวิต"}
+          </h2>
+        </div>
+      </div>
+      <ol
+        className={`${styles.podium} ${top.length === 2 ? styles.twoPlaces : top.length === 1 ? styles.onePlace : ""}`}
+        aria-label="อันดับสุดท้าย"
+      >
+        {top.map((player, index) => (
+          <li key={player.id} className={player.id === winner ? styles.champion : ""}>
+            <span className={styles.medal} aria-label={`อันดับ ${index + 1}`}>
+              {medals[index]}
+            </span>
+            <PlayerAvatar
+              id={player.id}
+              name={player.name}
+              avatarUrl={player.avatarUrl}
+              className={styles.podiumAvatar}
+            />
+            <strong>{player.name}</strong>
+            <b>{player.score} แต้ม</b>
+            <span className={styles.podiumBase}>{index + 1}</span>
+          </li>
+        ))}
+      </ol>
+      <p className={styles.scoreRanking}>อันดับเรียงผู้รอดก่อน แล้วตามคะแนนรวม</p>
+      {players.length > 3 && (
+        <ol className={styles.remainingRanking} start={4} aria-label="อันดับผู้เล่นที่เหลือ">
+          {players.slice(3).map((player, index) => (
+            <li key={player.id}>
+              <span className={styles.remainingPosition}>{index + 4}.</span>
+              <span>{player.name}</span>
+              <b>{player.score} แต้ม</b>
+            </li>
+          ))}
+        </ol>
+      )}
+    </>
+  );
+}
+
+export function LavaResults({
+  room,
+  remaining,
+  onLeave,
+  busy,
+}: {
+  room: ResultRoom;
+  remaining: number;
+  onLeave: () => void;
+  busy: boolean;
+}) {
+  const modalRef = useRef<HTMLDialogElement>(null);
+  const final = room.phase === "finished";
+  const results = room.roundResults ?? [];
+  const nextSeconds = Math.max(0, Math.ceil(remaining));
+
+  useEffect(() => {
+    const modal = modalRef.current;
+    if (!modal) return;
+    modal.showModal();
+    modal.querySelector<HTMLElement>("#lava-result-title")?.focus({ preventScroll: true });
+    modal.scrollTop = 0;
+    return () => modal.close();
+  }, []);
+
+  return (
+    <dialog
+      ref={modalRef}
+      className={`${styles.modal} ${final ? styles.final : styles.reveal} ${final && room.winner ? styles.celebration : ""}`}
+      aria-labelledby="lava-result-title"
+      onCancel={(event) => event.preventDefault()}
+    >
+      {final ? (
+        <>
+          {room.winner && <div className={styles.confetti} aria-hidden="true" />}
+          <Podium players={room.players} winner={room.winner} />
+          {room.solution && <p className={styles.lastAnswer}>เพลงสุดท้ายคือ “{room.solution}”</p>}
+          {results.length > 0 && (
+            <section className={styles.lastRound} aria-label="ผลรอบสุดท้าย">
+              <h3>ผลรอบสุดท้าย</h3>
+              <RoundRanking results={results} you={room.you} />
+            </section>
+          )}
+          <button className={styles.leaveButton} type="button" disabled={busy} onClick={onLeave}>
+            กลับไปหน้าห้อง
+          </button>
+        </>
+      ) : (
+        <>
+          <div className={styles.revealHeader}>
+            <span className={styles.roundBadge}>
+              รอบ {room.round + 1}/{room.totalRounds}
+            </span>
+            <span className={styles.lavaBadge}>ลาวาสูง {room.lava} แต้ม</span>
+          </div>
+          <p className={styles.answerLabel}>เฉลยเพลง</p>
+          <h2 id="lava-result-title" tabIndex={-1}>
+            {room.solution ?? "กำลังเฉลย…"}
+          </h2>
+          <p className={styles.nextRound}>
+            {nextSeconds > 0 ? (
+              <>
+                รอบถัดไปใน <b>{nextSeconds}</b> วินาที
+              </>
+            ) : (
+              "กำลังเริ่มรอบถัดไป…"
+            )}
+          </p>
+          <RoundRanking results={results} you={room.you} />
+        </>
+      )}
+    </dialog>
+  );
+}
